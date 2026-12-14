@@ -5,6 +5,7 @@ enum PreviewDeploymentStatus: String, Codable, Sendable {
     case building = "BUILDING"
     case ready = "READY"
     case failed = "FAILED"
+    case notApplicable = "NOT_APPLICABLE"
 
     var displayTitle: String {
         switch self {
@@ -12,6 +13,7 @@ enum PreviewDeploymentStatus: String, Codable, Sendable {
         case .building: return "Building Preview"
         case .ready: return "Live Preview Ready"
         case .failed: return "Build Failed"
+        case .notApplicable: return "Preview Not Applicable"
         }
     }
 }

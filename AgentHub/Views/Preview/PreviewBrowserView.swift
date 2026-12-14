@@ -109,10 +109,10 @@ struct PreviewBrowserView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Toggle("Use Live WKWebView", isOn: $useLiveWKWebView)
+                Button {
+                    reloadToken = UUID()
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
+                    Image(systemName: "arrow.clockwise")
                         .foregroundStyle(AppTheme.textPrimary)
                 }
             }
