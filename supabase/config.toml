@@ -1,0 +1,37 @@
+project_id = "agenthub"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "agenthub://auth-callback"
+additional_redirect_urls = ["https://localhost:3000", "agenthub://auth-callback"]
+jwt_expiry = 3600
+enable_signup = true
+
+# Webhook and signed-worker callbacks perform their own HMAC verification.
+[functions.worker-callback]
+verify_jwt = false
+
+[functions.github-webhook]
+verify_jwt = false
+
+# User-initiated functions require a valid Supabase user JWT.
+[functions.dispatch-task]
+verify_jwt = true
+
+[functions.github-sync]
+verify_jwt = true

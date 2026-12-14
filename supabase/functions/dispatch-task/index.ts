@@ -1,0 +1,161 @@
+import { createClient } from "npm:@supabase/supabase-js@2.49.4";
+import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
+
+type DispatchAction = "start" | "revise" | "push" | "create_pr" | "cancel";
+
+interface DispatchPayload {
+  task_id: string;
+  action: DispatchAction;
+  feedback?: string;
+  pr_title?: string;
+  pr_body?: string;
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+  if (req.method !== "POST") {
+    return errorResponse("Method not allowed", 405);
+  }
+
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader) {
+    return errorResponse("Missing Authorization header", 401);
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const supabaseKey = Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+
+  // Forward the user's JWT so all queries run strictly under RLS.
+  const supabase = createClient(supabaseUrl, supabaseKey, {
+    global: { headers: { Authorization: authHeader } },
+  });
+
+  const { data: userData, error: authError } = await supabase.auth.getUser();
+  if (authError || !userData.user) {
+    return errorResponse("Unauthorized", 401);
+  }
+
+  let body: DispatchPayload;
+  try {
+    body = await req.json();
+  } catch {
+    return errorResponse("Invalid JSON body", 400);
+  }
+
+  if (!body.task_id || !body.action) {
+    return errorResponse("task_id and action are required", 400);
+  }
+
+  const { data: task, error: taskError } = await supabase
+    .from("tasks")
+    .select("*")
+    .eq("id", body.task_id)
+    .single();
+
+  if (taskError || !task) {
+    return errorResponse("Task not found or access denied", 404);
+  }
+
+  if (body.action === "cancel") {
+    const { data: updated, error: cancelError } = await supabase
+      .from("tasks")
+      .update({
+        cancel_requested: true,
+        status: "CANCELLED",
+      })
+      .eq("id", task.id)
+      .select()
+      .single();
+
+    if (cancelError) {
+      return errorResponse(cancelError.message, 400);
+    }
+    return jsonResponse({ task: updated, dispatched: false, action: "cancel" });
+  }
+
+  if (body.action === "revise") {
+    const feedback = (body.feedback ?? "").trim();
+    if (!feedback) {
+      return errorResponse("feedback is required for revise action", 400);
+    }
+    const nextRevision = Number(task.revision_count ?? 1) + 1;
+
+    const { error: msgError } = await supabase.from("task_messages").insert({
+      task_id: task.id,
+      user_id: userData.user.id,
+      sender: "user",
+      author_label: "You",
+      body: feedback,
+      revision_tag: nextRevision,
+    });
+    if (msgError) return errorResponse(msgError.message, 400);
+
+    const { error: updateErr } = await supabase
+      .from("tasks")
+      .update({
+        status: "REVISION_REQUESTED",
+        revision_count: nextRevision,
+        progress: 0.25,
+      })
+      .eq("id", task.id);
+    if (updateErr) return errorResponse(updateErr.message, 400);
+  }
+
+  if (body.action === "push") {
+    const { error: updateErr } = await supabase
+      .from("tasks")
+      .update({ status: "PUSHING", progress: 0.90 })
+      .eq("id", task.id);
+    if (updateErr) return errorResponse(updateErr.message, 400);
+  }
+
+  // Dispatch external GitHub Actions Cloud Worker (Phase 3 executes inside the runner, never here).
+  const workerRepo = Deno.env.get("AGENTHUB_WORKER_REPO"); // e.g. "owner/agenthub-cloud-worker"
+  const workerWorkflow = Deno.env.get("AGENTHUB_WORKER_WORKFLOW") ?? "agenthub-worker.yml";
+  const workerRef = Deno.env.get("AGENTHUB_WORKER_REF") ?? "main";
+  const dispatchToken = Deno.env.get("GITHUB_WORKER_DISPATCH_TOKEN");
+
+  if (!workerRepo || !dispatchToken) {
+    return jsonResponse({
+      dispatched: false,
+      queued: true,
+      task_id: task.id,
+      note: "Task state persisted in Supabase. Configure AGENTHUB_WORKER_REPO and GITHUB_WORKER_DISPATCH_TOKEN to trigger external cloud runner.",
+    }, 202);
+  }
+
+  const ghResp = await fetch(
+    `https://api.github.com/repos/${workerRepo}/actions/workflows/${workerWorkflow}/dispatches`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${dispatchToken}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "User-Agent": "AgentHub-Dispatch",
+      },
+      body: JSON.stringify({
+        ref: workerRef,
+        inputs: {
+          task_id: task.id,
+          action: body.action,
+          pr_title: body.pr_title ?? task.title,
+          pr_body: body.pr_body ?? "",
+        },
+      }),
+    },
+  );
+
+  if (!ghResp.ok) {
+    const detail = await ghResp.text();
+    return errorResponse(`Cloud worker dispatch failed (${ghResp.status}): ${detail}`, 502);
+  }
+
+  return jsonResponse({
+    dispatched: true,
+    task_id: task.id,
+    action: body.action,
+  }, 202);
+});

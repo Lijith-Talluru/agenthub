@@ -1,0 +1,253 @@
+import SwiftUI
+
+struct NewTaskView: View {
+    let environment: AppEnvironment
+    @Environment(\.dismiss) private var dismiss
+    @State private var viewModel: NewTaskViewModel
+    @State private var createdTask: AgentTask?
+    @State private var isAdvancedExpanded = false
+    @FocusState private var isPromptFocused: Bool
+
+    init(environment: AppEnvironment) {
+        self.environment = environment
+        _viewModel = State(initialValue: NewTaskViewModel(
+            taskService: environment.taskService,
+            repositoryService: environment.repositoryService,
+            defaultProvider: environment.settings.defaultProvider
+        ))
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            AppTheme.canvasBackground.ignoresSafeArea()
+
+            FujiAtmosphereView(placement: .bottomFooter, height: 180, opacity: 0.7)
+                .ignoresSafeArea(edges: .bottom)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    projectSelectorCard
+                    promptEditorCard
+                    chooseAgentSection
+                    advancedOptionsAccordion
+                    submitSection
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 40)
+            }
+        }
+        .navigationTitle("New Task")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    withAnimation { isAdvancedExpanded.toggle() }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .foregroundStyle(AppTheme.textPrimary)
+                }
+            }
+        }
+        .navigationDestination(item: $createdTask) { task in
+            TaskDetailView(environment: environment, taskID: task.id)
+        }
+        .task {
+            await viewModel.load(preselectedRepository: environment.preselectedRepositoryForNewTask)
+            environment.preselectedRepositoryForNewTask = nil
+        }
+    }
+
+    private var projectSelectorCard: some View {
+        Menu {
+            ForEach(viewModel.repositories) { repo in
+                Button {
+                    viewModel.selectRepository(repo)
+                } label: {
+                    Text("\(repo.name) (\(repo.fullName))")
+                }
+            }
+        } label: {
+            SectionCard(padding: 14) {
+                HStack(spacing: 12) {
+                    GitHubMarkBadge(size: 38)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Select Project")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Text(viewModel.selectedRepository?.name ?? "Choose Repository")
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                    }
+
+                    Spacer()
+
+                    Image(systemName: "chevron.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var promptEditorCard: some View {
+        SectionCard(padding: 12) {
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $viewModel.promptText)
+                    .focused($isPromptFocused)
+                    .font(.body)
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .frame(minHeight: 155)
+                    .scrollContentBackground(.hidden)
+
+                if viewModel.promptText.isEmpty {
+                    Text("Build a beautiful login page with Google authentication and modern UI.")
+                        .font(.body)
+                        .foregroundStyle(AppTheme.textMuted)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private var chooseAgentSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Choose Agent")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(AppTheme.textPrimary)
+
+            HStack(spacing: 12) {
+                agentChoiceCard(
+                    kind: .gemini,
+                    title: "Gemini",
+                    subtitle: "Fast & powerful"
+                ) {
+                    GeminiBrandMark(size: 26)
+                }
+
+                agentChoiceCard(
+                    kind: .antigravitySDK,
+                    title: "Antigravity",
+                    subtitle: "Advanced coding"
+                ) {
+                    AntigravityBrandMark(size: 26)
+                }
+            }
+        }
+    }
+
+    private func agentChoiceCard<Icon: View>(
+        kind: CodingProviderKind,
+        title: String,
+        subtitle: String,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        let isSelected = viewModel.selectedProvider == kind
+        return Button {
+            viewModel.selectProvider(kind)
+        } label: {
+            HStack(spacing: 10) {
+                icon()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(isSelected ? AppTheme.inkButton : AppTheme.hairlineBorder, lineWidth: isSelected ? 1.8 : 1)
+            )
+            .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var advancedOptionsAccordion: some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isAdvancedExpanded.toggle()
+                    }
+                } label: {
+                    HStack {
+                        Text("Advanced Options")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer()
+                        Image(systemName: isAdvancedExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if isAdvancedExpanded {
+                    Divider()
+                    HStack {
+                        Text("Model")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        Picker("Model", selection: $viewModel.selectedModel) {
+                            ForEach(viewModel.selectedProvider.availableModels, id: \.self) { model in
+                                Text(model).tag(model)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+
+                    HStack {
+                        Text("Base Branch")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        Text(viewModel.baseBranch)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(AppTheme.textPrimary)
+                    }
+
+                    Text("Provider abstraction: \(viewModel.selectedProvider.providerClassName). FutureManagedAntigravityProvider remains separate until managed remote APIs launch.")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textMuted)
+                }
+            }
+        }
+    }
+
+    private var submitSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let errorMessage = viewModel.errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.danger)
+            }
+
+            InkPillButton(
+                title: viewModel.isSubmitting ? "Sending Task..." : "Send Task",
+                trailingEmoji: "✨",
+                isDisabled: !viewModel.canSubmit
+            ) {
+                isPromptFocused = false
+                Task {
+                    if let task = await viewModel.submit() {
+                        createdTask = task
+                    }
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+}
