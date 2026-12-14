@@ -361,7 +361,7 @@ final class NotificationCenterStore {
             NotificationEvent(
                 id: UUID(),
                 category: .budgetWarning,
-                title: "Estimated monthly AI spend at \$14.40 / \$25.00",
+                title: "Estimated monthly AI spend at $14.40 / $25.00",
                 subtitle: "58% of configured monthly budget",
                 body: "Estimated spend is tracked separately from actual billed invoices.",
                 projectName: nil,

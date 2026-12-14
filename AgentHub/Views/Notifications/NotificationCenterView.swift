@@ -272,7 +272,7 @@ struct NotificationCenterView: View {
         case .aiUsageWarning:
             return "Gemini reached 80% token quota (200k tokens remaining). Resets in 5h."
         case .budgetWarning:
-            return "Estimated monthly AI spend reached \$20.00 / \$25.00 (80%)."
+            return "Estimated monthly AI spend reached $20.00 / $25.00 (80%)."
         }
     }
 
