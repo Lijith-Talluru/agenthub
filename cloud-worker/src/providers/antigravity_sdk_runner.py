@@ -40,10 +40,29 @@ async def run_antigravity(payload: dict) -> dict:
             "google-antigravity Python SDK is not installed. Run `pip install google-antigravity` in the cloud worker."
         ) from exc
 
+    auth_mode = os.environ.get("AGENTHUB_ANTIGRAVITY_AUTH_MODE", "").strip()
     api_key = os.environ.get("ANTIGRAVITY_API_KEY") or os.environ.get("GEMINI_API_KEY") or ""
-    if not api_key:
+    adc_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    agy_session_file = os.environ.get("AGENTHUB_AGY_SESSION_FILE", "").strip()
+
+    if auth_mode == "agy_cli_session" and agy_session_file:
+        import shutil
+        import subprocess
+        agy_bin = shutil.which("agy")
+        if not agy_bin:
+            raise RuntimeError(
+                "Antigravity CLI (`agy`) binary is not installed in this worker container; "
+                "use a Gemini/Vertex API key or ADC account mode, or install `agy` in the container."
+            )
+        status_proc = subprocess.run([agy_bin, "login", "--status"], capture_output=True, text=True)
+        if status_proc.returncode != 0:
+            raise RuntimeError(
+                "Antigravity CLI session expired or locked (authentication required)."
+            )
+
+    if not api_key and not adc_path:
         raise RuntimeError(
-            "Missing headless Antigravity authentication: set ANTIGRAVITY_API_KEY or GEMINI_API_KEY in server secrets."
+            "Missing headless Antigravity authentication: configure a Gemini/Vertex API key or Cloud ADC for this profile."
         )
 
     workspace_dir = Path(payload["workspaceDir"]).resolve()
@@ -56,13 +75,16 @@ async def run_antigravity(payload: dict) -> dict:
         + instructions
     )
 
-    # Vertex AI Express keys start with "AQ."; AI Studio keys use default api_key mode.
+    # Vertex AI Express keys start with "AQ."; AI Studio keys or Cloud ADC use default LocalAgentConfig.
     config_kwargs = {
         "system_instructions": system_instructions,
         "capabilities": CapabilitiesConfig(),
-        "api_key": api_key,
     }
-    if api_key.startswith("AQ."):
+    if api_key:
+        config_kwargs["api_key"] = api_key
+        if api_key.startswith("AQ."):
+            config_kwargs["vertex"] = True
+    elif adc_path:
         config_kwargs["vertex"] = True
 
     config = LocalAgentConfig(**config_kwargs)

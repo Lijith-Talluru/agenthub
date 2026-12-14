@@ -6,6 +6,7 @@
   "description": "Isolated cloud coding worker for AgentHub (Phase 3)",
   "scripts": {
     "start": "node src/run-worker.mjs",
+    "serve": "node src/worker-server.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "engines": {

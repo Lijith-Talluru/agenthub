@@ -46,6 +46,7 @@ export async function executeWorkerTask({
 
   const secretRedactionList = [];
   let workspaceDir = null;
+  let isolatedHome = null;
 
   const log = async (stage, severity, message) => {
     await supabaseClient.emitCallback(
@@ -75,15 +76,19 @@ export async function executeWorkerTask({
   try {
     // 1. Receive task securely
     const bundle = await supabaseClient.fetchTaskBundle(taskId);
-    const { task, repository, installation, messages, projectMemory } = bundle;
+    const { task, repository, installation, messages, projectMemory, antigravityCredentials, githubToken } = bundle;
+    if (antigravityCredentials?.secret) secretRedactionList.push(String(antigravityCredentials.secret));
+    isolatedHome = path.join(workspaceRoot, ".auth-home", taskId);
 
     if (await abortIfCancelled()) return { status: "CANCELLED" };
 
-    // 2. Mint short-lived least-privilege GitHub token (GitHub App preferred; optional server PAT fallback)
+    // 2. Resolve isolated per-profile GitHub token (encrypted profile token -> GitHub App installation -> server fallback)
     let accessToken = null;
-    if (installation?.github_installation_id) {
+    if (githubToken) {
+      accessToken = githubToken;
+    } else if (installation?.github_installation_id) {
       accessToken = await mintTokenFn({ installationId: installation.github_installation_id });
-    } else if (process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN || process.env.AGENTHUB_TOKEN) {
+    } else if (!task.workspace_profile_id && (process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN || process.env.AGENTHUB_TOKEN)) {
       accessToken = process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN || process.env.AGENTHUB_TOKEN;
     }
     if (accessToken) secretRedactionList.push(accessToken);
@@ -251,11 +256,28 @@ export async function executeWorkerTask({
         messages,
         repoFiles,
         frameworkInfo,
+        antigravityAuth: antigravityCredentials,
+        isolatedHome,
         onLog: async (severity, msg) => log("CODING", severity, msg),
       });
     } catch (primaryError) {
-      // Explicit opt-in fallback ONLY: never silently switch from Antigravity to Gemini.
-      if (activeProviderKind === "AntigravitySDKProvider" && task.auto_fallback_enabled === true) {
+      const errMsg = String(primaryError?.message ?? "");
+      const isAuthFailure = /auth|api_key|api key|401|403|expired|unauthorized|permission/i.test(errMsg);
+      if (isAuthFailure && activeProviderKind === "AntigravitySDKProvider") {
+        await supabaseClient.emitCallback(
+          {
+            task_id: taskId,
+            status: "FAILED",
+            auth_expired: true,
+            error_message: errMsg,
+            logs: [{ stage: "FAILED", severity: "ERR", message: `Antigravity authentication failed: ${errMsg}` }],
+          },
+          secretRedactionList,
+        ).catch(() => {});
+        throw primaryError;
+      }
+      // Explicit opt-in fallback ONLY (never when Antigravity auth fails, never silent).
+      if (activeProviderKind === "AntigravitySDKProvider" && task.auto_fallback_enabled === true && !isAuthFailure) {
         fallbackFromProvider = activeProviderKind;
         activeProviderKind = "GeminiProvider";
         activeModel = "gemini-2.5-pro";
@@ -349,6 +371,8 @@ export async function executeWorkerTask({
         messages: repairMessages,
         repoFiles: await listRepoFiles(workspaceDir),
         frameworkInfo,
+        antigravityAuth: antigravityCredentials,
+        isolatedHome,
         onLog: async (severity, msg) => log("CODING", severity, msg),
       });
       if (Array.isArray(repairResult.edits) && repairResult.edits.length > 0) {
@@ -459,6 +483,9 @@ export async function executeWorkerTask({
   } finally {
     if (workspaceDir) {
       await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
+    }
+    if (isolatedHome) {
+      await fs.rm(isolatedHome, { recursive: true, force: true }).catch(() => {});
     }
   }
 }

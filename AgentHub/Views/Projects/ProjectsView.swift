@@ -3,6 +3,7 @@ import SwiftUI
 struct ProjectsView: View {
     let environment: AppEnvironment
     @State private var viewModel: ProjectsViewModel
+    @State private var showAccountConnections = false
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -15,6 +16,23 @@ struct ProjectsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 12) {
+                SakuraTopWatermark(subtitle: environment.workspaceStore.activeProfile?.name ?? "Repositories")
+
+                if viewModel.isRefreshing && viewModel.filteredRepositories.isEmpty {
+                    PawLoadingView(size: 56, label: "Syncing repositories...")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                } else if viewModel.filteredRepositories.isEmpty {
+                    SakuraEmptyStateView(
+                        title: "No repositories connected",
+                        message: "Connect a GitHub repository to get started.",
+                        actionTitle: "Connect GitHub Account"
+                    ) {
+                        showAccountConnections = true
+                    }
+                    .padding(.top, 12)
+                }
+
                 ForEach(viewModel.filteredRepositories) { repo in
                     NavigationLink {
                         ProjectDetailView(
@@ -78,6 +96,11 @@ struct ProjectsView: View {
         }
         .task {
             await viewModel.load()
+        }
+        .sheet(isPresented: $showAccountConnections) {
+            NavigationStack {
+                AccountConnectionsView(environment: environment)
+            }
         }
     }
 }

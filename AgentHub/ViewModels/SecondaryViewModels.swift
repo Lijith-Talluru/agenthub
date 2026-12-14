@@ -152,9 +152,8 @@ final class SettingsViewModel {
     }
 
     func signOutAndReset() async {
-        await environment.supabaseClient.signOut()
-        await environment.taskService.resetMockData()
-        statusBannerMessage = "Signed out of Supabase and reset to Phase 1 mock mode."
+        await environment.signOutAll()
+        statusBannerMessage = "Signed out of Supabase."
     }
 
     func syncGitHubRepositories() async {

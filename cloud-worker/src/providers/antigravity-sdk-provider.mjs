@@ -80,6 +80,30 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
       };
     }
 
+    const authContext = context.antigravityAuth ?? null;
+    const isolatedHome = context.isolatedHome || path.join(os.tmpdir(), `agenthub-ag-home-${Date.now()}`);
+    await fs.mkdir(isolatedHome, { recursive: true });
+
+    const childEnv = {
+      ...process.env,
+      HOME: isolatedHome,
+    };
+    if (authContext?.secret) {
+      childEnv.AGENTHUB_ANTIGRAVITY_AUTH_MODE = String(authContext.auth_mode || "gemini_api_key");
+      if (authContext.auth_mode === "gemini_api_key" || authContext.auth_mode === "vertex_express_key") {
+        childEnv.ANTIGRAVITY_API_KEY = String(authContext.secret);
+      } else if (authContext.auth_mode === "cloud_adc") {
+        const adcPath = path.join(isolatedHome, "adc.json");
+        await fs.writeFile(adcPath, String(authContext.secret), { encoding: "utf8", mode: 0o600 });
+        childEnv.GOOGLE_APPLICATION_CREDENTIALS = adcPath;
+      } else if (authContext.auth_mode === "agy_cli_session") {
+        const agyDir = path.join(isolatedHome, ".gemini", "antigravity-cli");
+        await fs.mkdir(agyDir, { recursive: true });
+        await fs.writeFile(path.join(agyDir, "session.json"), String(authContext.secret), { encoding: "utf8", mode: 0o600 });
+        childEnv.AGENTHUB_AGY_SESSION_FILE = path.join(agyDir, "session.json");
+      }
+    }
+
     const promptFile = path.join(os.tmpdir(), `agenthub-ag-sdk-${Date.now()}.json`);
     await fs.writeFile(
       promptFile,
@@ -101,6 +125,7 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
 
       const { stdout, stderr } = await this.execImpl(command, args, {
         cwd: context.workspaceDir,
+        env: childEnv,
         maxBuffer: 20 * 1024 * 1024,
       });
 

@@ -50,7 +50,7 @@ final class AgentHubTests: XCTestCase {
     }
 
     func testIterativeFeedbackAndApprovalFlowPreservesHistory() async throws {
-        let service = MockTaskService()
+        let service = MockTaskService(initialTasks: MockDataFactory.sampleTasks)
         let reviewTask = try XCTUnwrap(service.tasks.first(where: { $0.status == .reviewRequired }))
         let originalMessageCount = reviewTask.messages.count
         let originalRevision = reviewTask.revisionCount
@@ -122,11 +122,16 @@ final class AgentHubTests: XCTestCase {
         XCTAssertEqual(safeRow.toDomain(repoName: "SwaplyOne").url?.absoluteString, "https://preview.swaplyone.dev")
     }
 
-    func testAppEnvironmentDefaultsToMockModeWithoutSession() async throws {
+    func testAppEnvironmentStartsCleanWithZeroDemoDataWithoutSession() async throws {
         let env = AppEnvironment()
         XCTAssertFalse(env.isLiveSupabaseActive)
         let tasks = try await env.taskService.fetchTasks()
-        XCTAssertFalse(tasks.isEmpty)
+        XCTAssertTrue(tasks.isEmpty)
+        let repos = try await env.repositoryService.fetchRepositories()
+        XCTAssertTrue(repos.isEmpty)
+        XCTAssertTrue(env.workspaceStore.profiles.isEmpty)
+        XCTAssertTrue(env.aiUsageStore.providerStatuses.isEmpty)
+        XCTAssertTrue(env.notificationStore.events.isEmpty)
     }
 
     func testFailedPreviewRowPreservesBuildErrorWithoutURL() {
@@ -204,12 +209,12 @@ final class AgentHubTests: XCTestCase {
     func testAntigravityIsPrimaryDefaultEngineAcrossSettingsAndRepositories() async throws {
         XCTAssertEqual(BackendReadinessSettings.default.defaultProvider, .antigravitySDK)
 
-        let env = AppEnvironment()
-        let repos = try await env.repositoryService.fetchRepositories()
+        let repositoryService = MockRepositoryService(repositories: MockDataFactory.sampleRepositories)
+        let repos = try await repositoryService.fetchRepositories()
         XCTAssertEqual(repos.first?.defaultProvider, .antigravitySDK)
 
         if let firstRepo = repos.first {
-            let updated = try await env.repositoryService.updateDefaultProvider(
+            let updated = try await repositoryService.updateDefaultProvider(
                 repositoryID: firstRepo.id,
                 provider: .gemini
             )
@@ -218,11 +223,12 @@ final class AgentHubTests: XCTestCase {
     }
 
     func testTaskRecoveryRetryRollbackAndQuestionWorkflow() async throws {
-        let env = AppEnvironment()
-        let repos = try await env.repositoryService.fetchRepositories()
+        let repositoryService = MockRepositoryService(repositories: MockDataFactory.sampleRepositories)
+        let taskService = MockTaskService(initialTasks: MockDataFactory.sampleTasks)
+        let repos = try await repositoryService.fetchRepositories()
         let firstRepo = try XCTUnwrap(repos.first)
 
-        let created = try await env.taskService.submitNewTask(
+        let created = try await taskService.submitNewTask(
             NewTaskSubmission(
                 repository: firstRepo,
                 providerKind: .antigravitySDK,
@@ -232,15 +238,15 @@ final class AgentHubTests: XCTestCase {
             )
         )
 
-        let retried = try await env.taskService.retryTask(taskID: created.id)
+        let retried = try await taskService.retryTask(taskID: created.id)
         XCTAssertEqual(retried.retryCount, 1)
 
-        let rolledBack = try await env.taskService.rollbackTask(taskID: created.id)
+        let rolledBack = try await taskService.rollbackTask(taskID: created.id)
         XCTAssertNotNil(rolledBack.rollbackCommitSHA)
         XCTAssertEqual(rolledBack.status, .reviewRequired)
 
         let questionID = UUID()
-        let answered = try await env.taskService.answerQuestion(
+        let answered = try await taskService.answerQuestion(
             taskID: created.id,
             questionID: questionID,
             reply: "Default to monthly billing."
@@ -249,26 +255,63 @@ final class AgentHubTests: XCTestCase {
     }
 
     func testProjectExplorerAndMemoryPersistence() async throws {
-        let env = AppEnvironment()
-        let repos = try await env.repositoryService.fetchRepositories()
+        let repositoryService = MockRepositoryService(repositories: MockDataFactory.sampleRepositories)
+        let explorerService = MockProjectExplorerService()
+        let repos = try await repositoryService.fetchRepositories()
         let firstRepo = try XCTUnwrap(repos.first)
 
-        let tree = try await env.explorerService.fetchTree(repositoryID: firstRepo.id, branch: nil)
+        let tree = try await explorerService.fetchTree(repositoryID: firstRepo.id, branch: nil)
         XCTAssertFalse(tree.entries.isEmpty)
 
-        let fileText = try await env.explorerService.fetchFileContent(repositoryID: firstRepo.id, branch: "main", path: "AGENTHUB.md")
+        let fileText = try await explorerService.fetchFileContent(repositoryID: firstRepo.id, branch: "main", path: "AGENTHUB.md")
         XCTAssertTrue(fileText.contains("AntigravitySDKProvider"))
 
-        let branches = try await env.explorerService.fetchBranches(repositoryID: firstRepo.id)
+        let branches = try await explorerService.fetchBranches(repositoryID: firstRepo.id)
         XCTAssertTrue(branches.contains { $0.isProtected })
 
-        let saved = try await env.explorerService.saveProjectMemory(
+        let saved = try await explorerService.saveProjectMemory(
             repositoryID: firstRepo.id,
             summary: "Use Sakura Design Tokens everywhere",
             architectureNotes: "Always keep main branch protected"
         )
         XCTAssertEqual(saved.summary, "Use Sakura Design Tokens everywhere")
-        let loaded = try await env.explorerService.fetchProjectMemory(repositoryID: firstRepo.id)
+        let loaded = try await explorerService.fetchProjectMemory(repositoryID: firstRepo.id)
         XCTAssertEqual(loaded?.summary, "Use Sakura Design Tokens everywhere")
+    }
+
+    func testWorkspaceStoreIsolatesProfilesAndAccountSelections() {
+        let suiteName = "agenthub.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let store = WorkspaceStore(userDefaults: defaults)
+
+        let personalProfile = WorkspaceProfile(id: UUID(), name: "Personal", avatarKey: "golden_retriever", isDefault: true)
+        let workProfile = WorkspaceProfile(id: UUID(), name: "Work", avatarKey: "sakura_cat", isDefault: false)
+        store.profiles = [personalProfile, workProfile]
+
+        let acctA = AntigravityAccount(
+            id: UUID(),
+            workspaceProfileID: personalProfile.id,
+            displayName: "Personal AGY",
+            authMethod: .geminiAPIKey,
+            accountIdentity: "personal@example.com",
+            status: .connected
+        )
+        let acctB = AntigravityAccount(
+            id: UUID(),
+            workspaceProfileID: workProfile.id,
+            displayName: "Work AGY",
+            authMethod: .vertexExpressKey,
+            accountIdentity: "work@example.com",
+            status: .connected
+        )
+        store.antigravityAccounts = [acctA, acctB]
+
+        store.switchProfile(personalProfile.id)
+        XCTAssertEqual(store.activeProfile?.name, "Personal")
+        XCTAssertEqual(store.activeAntigravityAccount?.id, acctA.id)
+
+        store.switchProfile(workProfile.id)
+        XCTAssertEqual(store.activeProfile?.name, "Work")
+        XCTAssertEqual(store.activeAntigravityAccount?.id, acctB.id)
     }
 }

@@ -8,8 +8,16 @@ struct AgentHubApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                RootTabView(environment: environment)
-                    .preferredColorScheme(.light)
+                Group {
+                    if !environment.isLiveSupabaseActive {
+                        AuthOnboardingView(environment: environment)
+                    } else if environment.workspaceStore.activeProfile == nil {
+                        ProfileSelectionView(environment: environment)
+                    } else {
+                        RootTabView(environment: environment)
+                    }
+                }
+                .preferredColorScheme(.light)
 
                 if isShowingSplash {
                     SplashView {
@@ -26,7 +34,9 @@ struct AgentHubApp: App {
             }
             .task {
                 if environment.isLiveSupabaseActive {
-                    await environment.aiUsageStore.refreshFromSupabase(client: environment.supabaseClient)
+                    await environment.workspaceStore.loadProfiles()
+                    await environment.reloadActiveWorkspaceData()
+                    await environment.connectRealtime()
                 }
             }
         }

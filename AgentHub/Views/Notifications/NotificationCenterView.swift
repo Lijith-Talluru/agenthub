@@ -212,8 +212,8 @@ struct NotificationCenterView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 PhaseBannerView(
-                    title: "Phase 1 · Interactive Notification Previews",
-                    message: "Previewing all 7 UNNotificationCategory designs in Sakura Edition. Real APNs delivery is wired in Phase 3."
+                    title: "Interactive Notification Categories",
+                    message: "Template overview for all 7 UNNotificationCategory payloads delivered by AgentHub."
                 )
 
                 ForEach(AgentHubNotificationCategory.allCases) { category in
@@ -260,19 +260,19 @@ struct NotificationCenterView: View {
     private func sampleBody(for category: AgentHubNotificationCategory) -> String {
         switch category {
         case .taskApproval:
-            return "SwaplyOne · Your login page redesign is ready! 12/12 tests passed. Preview available."
+            return "Repository · Your changes passed automated checks and a cloud preview is awaiting review."
         case .agentCompleted:
-            return "mobile-landing-react · PR #42 opened on agenthub/hero-waitlist. All 9 tests passed."
+            return "Repository · Branch pushed and ready for pull request review."
         case .agentNeedsInput:
-            return "analytics-vite · Should the revenue chart default to 30 days? Tap to reply."
+            return "Repository · The cloud agent paused with a clarification question. Tap to reply."
         case .agentFailed:
-            return "SwaplyOne · Failed at Preparing Preview: TS2345 in checkoutClient.ts:42."
+            return "Repository · Cloud execution stopped with a diagnostic error. View logs to inspect."
         case .agentProgress:
-            return "SwaplyOne · Running tests on branch agenthub/login-google-auth."
+            return "Repository · Running build and automated tests on the task branch."
         case .aiUsageWarning:
-            return "Gemini reached 80% token quota (200k tokens remaining). Resets in 5h."
+            return "AI Provider reached your configured warning threshold."
         case .budgetWarning:
-            return "Estimated monthly AI spend reached $20.00 / $25.00 (80%)."
+            return "Estimated monthly AI spend reached your configured warning threshold."
         }
     }
 

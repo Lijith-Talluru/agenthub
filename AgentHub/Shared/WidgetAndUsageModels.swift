@@ -276,14 +276,14 @@ struct LiveTaskActivitySnapshot: Identifiable, Codable, Hashable, Sendable {
 }
 
 enum WidgetCacheState: String, CaseIterable, Codable, Sendable {
-    case ready = "Live Mock"
+    case ready = "Ready"
     case unavailableUsage = "Unavailable Quota"
     case offline = "Offline Cached"
     case empty = "Empty"
     case loading = "Loading"
 }
 
-/// Complete timestamped snapshot designed for App Group sharing with `AgentHubWidgets` in Phase 2.
+/// Complete timestamped snapshot designed for App Group sharing with `AgentHubWidgets`.
 struct AgentHubWidgetSnapshot: Codable, Hashable, Sendable {
     let generatedAt: Date
     let cacheState: WidgetCacheState

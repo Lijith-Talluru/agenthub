@@ -23,12 +23,30 @@ struct NewTaskView: View {
         ZStack(alignment: .bottom) {
             AppTheme.canvasBackground.ignoresSafeArea()
 
+            SakuraTopWatermark(height: 150, opacity: 0.35)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea(edges: .top)
+
             FujiAtmosphereView(placement: .bottomFooter, height: 180, opacity: 0.7)
                 .ignoresSafeArea(edges: .bottom)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    projectSelectorCard
+                    if viewModel.repositories.isEmpty {
+                        SakuraEmptyStateView(
+                            title: "Connect a GitHub repository to get started.",
+                            message: "Sync repositories inside your active workspace profile before submitting a cloud coding task."
+                        )
+                    } else {
+                        projectSelectorCard
+                    }
+                    if viewModel.selectedProvider == .antigravitySDK,
+                       environment.workspaceStore.antigravityAccounts.filter({ $0.authStatus == .connected }).isEmpty {
+                        SakuraEmptyStateView(
+                            title: "Connect your Antigravity account to begin.",
+                            message: "Each workspace requires an authenticated Antigravity account before executing tasks."
+                        )
+                    }
                     promptEditorCard
                     chooseAgentSection
                     advancedOptionsAccordion
@@ -55,6 +73,9 @@ struct NewTaskView: View {
             TaskDetailView(environment: environment, taskID: task.id)
         }
         .task {
+            viewModel.activeWorkspaceProfileID = environment.workspaceStore.activeProfile?.id
+            viewModel.activeGitHubConnectionID = environment.workspaceStore.activeGitHubConnection?.id
+            viewModel.selectedAntigravityAccountID = environment.workspaceStore.activeAntigravityAccount?.id
             await viewModel.load(preselectedRepository: environment.preselectedRepositoryForNewTask)
             environment.preselectedRepositoryForNewTask = nil
         }
@@ -262,6 +283,36 @@ struct NewTaskView: View {
                         .pickerStyle(.menu)
                     }
 
+                    if viewModel.selectedProvider == .antigravitySDK,
+                       !environment.workspaceStore.antigravityAccounts.isEmpty {
+                        HStack {
+                            Text("Antigravity Account")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Spacer()
+                            Picker("Account", selection: $viewModel.selectedAntigravityAccountID) {
+                                ForEach(environment.workspaceStore.antigravityAccounts) { acct in
+                                    Text("\(acct.label) (\(acct.authStatus.displayLabel))")
+                                        .tag(Optional(acct.id))
+                                }
+                            }
+                            .pickerStyle(.menu)
+                        }
+                    }
+
+                    HStack {
+                        Text("Cloud Runner")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        Picker("Runner", selection: $viewModel.selectedExecutionTarget) {
+                            ForEach(WorkerExecutionTarget.allCases) { target in
+                                Text(target.displayName).tag(target)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+
                     HStack {
                         Text("Base Branch")
                             .font(.caption.weight(.semibold))
@@ -298,10 +349,16 @@ struct NewTaskView: View {
                     .foregroundStyle(AppTheme.danger)
             }
 
+            if viewModel.isSubmitting {
+                PawLoadingView(size: 42, message: "Submitting task to cloud runner...")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+            }
+
             InkPillButton(
                 title: viewModel.isSubmitting ? "Sending Task..." : "Send Task",
                 trailingEmoji: "✨",
-                isDisabled: !viewModel.canSubmit
+                isDisabled: !viewModel.canSubmit || (viewModel.selectedProvider == .antigravitySDK && environment.workspaceStore.antigravityAccounts.filter({ $0.authStatus == .connected }).isEmpty)
             ) {
                 isPromptFocused = false
                 Task {

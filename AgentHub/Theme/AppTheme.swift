@@ -11,6 +11,8 @@ enum AppTheme {
     static let softWhite = Color.white                                         // #FFFFFF
     static let sakuraSuccess = Color(red: 0.514, green: 0.725, blue: 0.604)    // #83B99A
     static let sakuraAmber = Color(red: 0.906, green: 0.733, blue: 0.459)      // #E7BB75
+    static let warmBrown = Color(red: 0.431, green: 0.290, blue: 0.208)        // #6E4A35
+    static let subtleGold = Color(red: 0.847, green: 0.694, blue: 0.396)       // #D8B165
 
     // MARK: - Japanese Minimalist Light Palette (1:1 Reference Match)
     static let canvasBackground = warmIvory

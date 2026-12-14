@@ -10,7 +10,6 @@ struct PreviewBrowserView: View {
     let environment: AppEnvironment
     @State private var viewModel: PreviewBrowserViewModel
     @State private var selectedTab: PreviewTab = .webPreview
-    @State private var useLiveWKWebView = false
     @State private var reloadToken = UUID()
     @State private var showRevisionSheet = false
     @State private var feedbackText = ""
@@ -22,7 +21,6 @@ struct PreviewBrowserView: View {
             previewService: environment.previewService,
             taskID: taskID
         ))
-        _useLiveWKWebView = State(initialValue: environment.isLiveSupabaseActive)
     }
 
     var body: some View {
@@ -48,7 +46,7 @@ struct PreviewBrowserView: View {
                             if preview.status == .failed {
                                 buildErrorCard(preview)
                             } else if selectedTab == .webPreview {
-                                if useLiveWKWebView, let url = preview.url, viewModel.isValidCloudURL {
+                                if let url = preview.url, viewModel.isValidCloudURL {
                                     WebPreviewContainer(url: url, reloadToken: reloadToken)
                                         .frame(height: 410)
                                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -57,7 +55,12 @@ struct PreviewBrowserView: View {
                                                 .strokeBorder(AppTheme.hairlineBorder, lineWidth: 1)
                                         )
                                 } else {
-                                    styledHeroPreviewCard(task: task, preview: preview)
+                                    SakuraEmptyStateView(
+                                        title: preview.status == .notApplicable ? "Preview Not Applicable" : "No Live Preview URL Yet",
+                                        message: preview.status == .notApplicable
+                                            ? "This repository is not a web frontend project, so Vercel preview deployment was skipped."
+                                            : "A cloud HTTPS preview URL will appear once Vercel completes building this task branch."
+                                    )
                                 }
                             } else {
                                 screenshotCard(task: task, preview: preview)
@@ -178,73 +181,6 @@ struct PreviewBrowserView: View {
         )
     }
 
-    private func styledHeroPreviewCard(task: AgentTask, preview: PreviewDeployment) -> some View {
-        ZStack(alignment: .topLeading) {
-            Image("PreviewHeroArt")
-                .resizable()
-                .scaledToFill()
-                .frame(minHeight: 380)
-                .clipped()
-
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    HStack(spacing: 8) {
-                        AntigravityBrandMark(size: 24)
-                        Text(task.repositoryName.components(separatedBy: "/").last ?? "SwaplyOne")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(AppTheme.textPrimary)
-                    }
-                    Spacer()
-                    Image(systemName: "line.3.horizontal")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(AppTheme.textPrimary)
-                }
-                .padding(.bottom, 16)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(preview.mockPageTitle)
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("Your next big idea\nstarts here.")
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.textSecondary)
-
-                    HStack(spacing: 6) {
-                        Text("Get Started")
-                        Image(systemName: "arrow.right")
-                            .font(.caption.weight(.bold))
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(AppTheme.inkButton, in: Capsule())
-                    .padding(.top, 4)
-                }
-
-                Spacer()
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Rev #\(preview.revisionNumber) · \(preview.framework.rawValue) · \(preview.buildCommand)")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-                .padding(8)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            .padding(20)
-        }
-        .frame(height: 400)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(AppTheme.hairlineBorder, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.06), radius: 14, x: 0, y: 6)
-    }
-
     private func buildErrorCard(_ preview: PreviewDeployment) -> some View {
         SectionCard {
             VStack(alignment: .leading, spacing: 10) {
@@ -294,15 +230,19 @@ struct PreviewBrowserView: View {
         SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("Captured Mobile Screenshot", systemImage: "iphone")
+                    Label("Preview Snapshot", systemImage: "iphone")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("390 × 844")
+                    Text("Rev #\(preview.revisionNumber)")
                         .font(.caption2.monospaced())
                         .foregroundStyle(AppTheme.textMuted)
                 }
-                styledHeroPreviewCard(task: task, preview: preview)
-                    .scaleEffect(0.95)
+                SakuraEmptyStateView(
+                    title: "Use Live Web Preview",
+                    message: preview.url != nil && viewModel.isValidCloudURL
+                        ? "Open the Web Preview tab or tap Open in Browser below to inspect the live deployed HTTPS build."
+                        : "No cloud screenshot has been uploaded by the worker for this revision."
+                )
             }
         }
     }

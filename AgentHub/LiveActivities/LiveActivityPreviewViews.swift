@@ -66,7 +66,7 @@ struct LiveActivityPreviewCard: View {
             .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
 
             // 2. Dynamic Island Presentations (Compact, Minimal, Expanded)
-            Text("Dynamic Island Presentations (Phase 1 Design Preview)")
+            Text("Dynamic Island Presentations")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppTheme.textSecondary)
 

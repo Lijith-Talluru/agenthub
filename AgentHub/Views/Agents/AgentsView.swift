@@ -6,9 +6,11 @@ struct AgentsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                SakuraTopWatermark(subtitle: "Cloud AI Providers")
+
                 PhaseBannerView(
                     title: "Provider Abstraction Boundary",
-                    message: "GeminiProvider and AntigravitySDKProvider execute inside the future cloud worker. AntigravitySDKProvider is strictly an SDK runtime adapter and is kept separate from FutureManagedAntigravityProvider."
+                    message: "AntigravitySDKProvider is the primary coding engine and GeminiProvider is secondary, with optional user-enabled fallback. Each provider executes remotely inside isolated cloud workers using per-profile credentials."
                 )
 
                 ForEach(viewModel.providers) { provider in

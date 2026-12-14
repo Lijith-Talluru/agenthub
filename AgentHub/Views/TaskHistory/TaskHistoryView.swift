@@ -10,33 +10,43 @@ struct TaskHistoryView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                filterBar
+        ZStack {
+            AppTheme.canvasBackground.ignoresSafeArea()
+            SakuraTopWatermark(height: 145, opacity: 0.35)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea(edges: .top)
 
-                if viewModel.filteredTasks.isEmpty {
-                    ContentUnavailableView(
-                        "No Matching Tasks",
-                        systemImage: "tray",
-                        description: Text("Adjust your search or status filter, or create a new coding task.")
-                    )
-                    .padding(.top, 32)
-                } else {
-                    LazyVStack(spacing: 12) {
-                        ForEach(viewModel.filteredTasks) { task in
-                            NavigationLink {
-                                TaskDetailView(environment: environment, taskID: task.id)
-                            } label: {
-                                TaskSummaryRowView(task: task)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    filterBar
+
+                    if viewModel.filteredTasks.isEmpty {
+                        SakuraEmptyStateView(
+                            title: "No tasks yet. Your next development task starts here.",
+                            message: viewModel.allTasks.isEmpty
+                                ? "Submit a prompt from Home to run an isolated cloud coding agent."
+                                : "Adjust your search or status filter to view matching tasks.",
+                            actionTitle: viewModel.allTasks.isEmpty ? "New Coding Task" : nil
+                        ) {
+                            environment.startNewTask()
+                        }
+                        .padding(.top, 16)
+                    } else {
+                        LazyVStack(spacing: 12) {
+                            ForEach(viewModel.filteredTasks) { task in
+                                NavigationLink {
+                                    TaskDetailView(environment: environment, taskID: task.id)
+                                } label: {
+                                    TaskSummaryRowView(task: task)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
+                .padding(16)
             }
-            .padding(16)
         }
-        .background(AppTheme.canvasBackground)
         .navigationTitle("Task History")
         .searchable(text: $viewModel.searchQuery, prompt: "Search tasks, repos, branches")
         .navigationDestination(item: Binding(

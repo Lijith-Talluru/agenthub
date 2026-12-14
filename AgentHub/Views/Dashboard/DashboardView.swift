@@ -11,6 +11,7 @@ struct DashboardView: View {
         case budgetSettings
         case widgetGallery
         case agentActivity
+        case workspaceAccounts
     }
 
     let environment: AppEnvironment
@@ -30,7 +31,7 @@ struct DashboardView: View {
         ZStack(alignment: .top) {
             AppTheme.canvasBackground.ignoresSafeArea()
 
-            FujiAtmosphereView(placement: .topHeader, height: 220, opacity: 0.65)
+            SakuraTopWatermark(height: 220, opacity: 0.65)
                 .ignoresSafeArea(edges: .top)
 
             ScrollView {
@@ -98,6 +99,12 @@ struct DashboardView: View {
                 }
                 Button("Notification Center", systemImage: "bell") {
                     activeRoute = .notifications
+                }
+                Button("Workspace Accounts", systemImage: "person.badge.key") {
+                    activeRoute = .workspaceAccounts
+                }
+                Button("Switch Workspace Profile", systemImage: "person.2.crop.square.stack") {
+                    environment.isPresentingProfileSwitcher = true
                 }
                 Divider()
                 Button("Coding Agents", systemImage: "cpu") {
@@ -260,13 +267,23 @@ struct DashboardView: View {
                 }
             }
 
-            ForEach(viewModel.tasks.prefix(4)) { task in
-                NavigationLink {
-                    TaskDetailView(environment: environment, taskID: task.id)
-                } label: {
-                    TaskSummaryRowView(task: task)
+            if viewModel.tasks.isEmpty {
+                SakuraEmptyStateView(
+                    title: "No tasks yet. Your next development task starts here.",
+                    message: "Connect a GitHub repository and submit a prompt to run Antigravity remotely.",
+                    actionTitle: "Start New Task"
+                ) {
+                    isShowingNewTask = true
                 }
-                .buttonStyle(.plain)
+            } else {
+                ForEach(viewModel.tasks.prefix(4)) { task in
+                    NavigationLink {
+                        TaskDetailView(environment: environment, taskID: task.id)
+                    } label: {
+                        TaskSummaryRowView(task: task)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
     }
@@ -292,6 +309,8 @@ struct DashboardView: View {
             WidgetSetupGuideView(environment: environment)
         case .agentActivity:
             AgentActivityView(environment: environment)
+        case .workspaceAccounts:
+            AccountConnectionsView(environment: environment)
         }
     }
 }

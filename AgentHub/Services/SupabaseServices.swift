@@ -12,6 +12,8 @@ struct SupabaseRepositoryRow: Codable, Sendable {
     let instructionsFile: String?
     let lastSyncedAt: Date
     let defaultProvider: String?
+    let workspaceProfileID: UUID?
+    let githubConnectionID: UUID?
 
     enum CodingKeys: String, CodingKey {
         case id, owner, name, framework
@@ -20,6 +22,8 @@ struct SupabaseRepositoryRow: Codable, Sendable {
         case instructionsFile = "instructions_file"
         case lastSyncedAt = "last_synced_at"
         case defaultProvider = "default_provider"
+        case workspaceProfileID = "workspace_profile_id"
+        case githubConnectionID = "github_connection_id"
     }
 
     func toDomain() -> RepositoryProject {
@@ -34,7 +38,9 @@ struct SupabaseRepositoryRow: Codable, Sendable {
             lastSyncedAt: lastSyncedAt,
             openTaskCount: 0,
             latestPreviewURL: nil,
-            defaultProvider: defaultProvider.flatMap(CodingProviderKind.init(rawValue:)) ?? .antigravitySDK
+            defaultProvider: defaultProvider.flatMap(CodingProviderKind.init(rawValue:)) ?? .antigravitySDK,
+            workspaceProfileID: workspaceProfileID,
+            githubConnectionID: githubConnectionID
         )
     }
 }
@@ -59,6 +65,10 @@ struct SupabaseTaskRow: Codable, Sendable {
     let retryCount: Int?
     let lastCheckpointStage: String?
     let rollbackCommitSHA: String?
+    let workspaceProfileID: UUID?
+    let antigravityAccountID: UUID?
+    let githubConnectionID: UUID?
+    let executionTarget: String?
     let createdAt: Date
     let updatedAt: Date
 
@@ -79,6 +89,10 @@ struct SupabaseTaskRow: Codable, Sendable {
         case retryCount = "retry_count"
         case lastCheckpointStage = "last_checkpoint_stage"
         case rollbackCommitSHA = "rollback_commit_sha"
+        case workspaceProfileID = "workspace_profile_id"
+        case antigravityAccountID = "antigravity_account_id"
+        case githubConnectionID = "github_connection_id"
+        case executionTarget = "execution_target"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -99,7 +113,7 @@ struct SupabaseTaskRow: Codable, Sendable {
             repositoryName: repositoryName,
             baseBranch: baseBranch,
             featureBranch: featureBranch,
-            providerKind: CodingProviderKind(rawValue: providerKind) ?? .gemini,
+            providerKind: CodingProviderKind(rawValue: providerKind) ?? .antigravitySDK,
             selectedModel: selectedModel,
             status: TaskStatus(rawValue: status) ?? .queued,
             progress: progress,
@@ -118,7 +132,11 @@ struct SupabaseTaskRow: Codable, Sendable {
             retryCount: retryCount ?? 0,
             lastCheckpointStage: lastCheckpointStage,
             rollbackCommitSHA: rollbackCommitSHA,
-            pendingQuestions: pendingQuestions
+            pendingQuestions: pendingQuestions,
+            workspaceProfileID: workspaceProfileID,
+            antigravityAccountID: antigravityAccountID,
+            githubConnectionID: githubConnectionID,
+            executionTarget: executionTarget.flatMap(WorkerExecutionTarget.init(rawValue:)) ?? .githubActions
         )
     }
 }
@@ -405,24 +423,39 @@ struct SupabaseTestCaseDTO: Codable, Sendable {
 @MainActor
 final class SupabaseRepositoryService: RepositoryServiceProtocol {
     private let client: SupabaseHTTPClient
+    private let activeProfileID: () -> UUID?
 
-    init(client: SupabaseHTTPClient) {
+    init(client: SupabaseHTTPClient, activeProfileID: @escaping () -> UUID? = { nil }) {
         self.client = client
+        self.activeProfileID = activeProfileID
     }
 
     func fetchRepositories() async throws -> [RepositoryProject] {
+        guard let profileID = activeProfileID() else { return [] }
         let rows: [SupabaseRepositoryRow] = try await client.restGet(
             "repositories",
-            queryItems: [URLQueryItem(name: "order", value: "last_synced_at.desc")]
+            queryItems: [
+                URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"),
+                URLQueryItem(name: "order", value: "last_synced_at.desc")
+            ]
         )
         return rows.map { $0.toDomain() }
     }
 
     func refreshRepositories() async throws -> [RepositoryProject] {
+        guard let profileID = activeProfileID() else {
+            throw SupabaseClientError.serverError(statusCode: 400, message: "Select a workspace profile before syncing repositories.")
+        }
+        struct SyncBody: Encodable {
+            let workspace_profile_id: UUID
+        }
         struct SyncResponse: Decodable {
             let repositories: [SupabaseRepositoryRow]
         }
-        let response: SyncResponse = try await client.invokeFunction("github-sync", body: EmptyBody())
+        let response: SyncResponse = try await client.invokeFunction(
+            "github-sync",
+            body: SyncBody(workspace_profile_id: profileID)
+        )
         return response.repositories.map { $0.toDomain() }
     }
 
@@ -443,15 +476,21 @@ final class SupabaseRepositoryService: RepositoryServiceProtocol {
 @MainActor
 final class SupabaseTaskService: TaskServiceProtocol {
     private let client: SupabaseHTTPClient
+    private let activeProfileID: () -> UUID?
 
-    init(client: SupabaseHTTPClient) {
+    init(client: SupabaseHTTPClient, activeProfileID: @escaping () -> UUID? = { nil }) {
         self.client = client
+        self.activeProfileID = activeProfileID
     }
 
     func fetchTasks() async throws -> [AgentTask] {
+        guard let profileID = activeProfileID() else { return [] }
         let rows: [SupabaseTaskRow] = try await client.restGet(
             "tasks",
-            queryItems: [URLQueryItem(name: "order", value: "updated_at.desc")]
+            queryItems: [
+                URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"),
+                URLQueryItem(name: "order", value: "updated_at.desc")
+            ]
         )
         return rows.map { $0.toDomain() }
     }
@@ -530,9 +569,15 @@ final class SupabaseTaskService: TaskServiceProtocol {
         guard let userID = client.currentSession?.userID else {
             throw SupabaseClientError.unauthenticated
         }
+        guard let profileID = submission.workspaceProfileID ?? activeProfileID() else {
+            throw SupabaseClientError.serverError(statusCode: 400, message: "Select a workspace profile first.")
+        }
 
         struct InsertTaskBody: Encodable {
             let user_id: UUID
+            let workspace_profile_id: UUID
+            let antigravity_account_id: UUID?
+            let github_connection_id: UUID?
             let repository_id: UUID
             let repository_name: String
             let title: String
@@ -540,8 +585,10 @@ final class SupabaseTaskService: TaskServiceProtocol {
             let feature_branch: String
             let provider_kind: String
             let selected_model: String
+            let execution_target: String
             let status: String
             let auto_fallback_enabled: Bool
+            let idempotency_key: String
         }
 
         struct InsertMessageBody: Encodable {
@@ -561,6 +608,9 @@ final class SupabaseTaskService: TaskServiceProtocol {
             "tasks",
             body: InsertTaskBody(
                 user_id: userID,
+                workspace_profile_id: profileID,
+                antigravity_account_id: submission.antigravityAccountID,
+                github_connection_id: submission.githubConnectionID ?? submission.repository.githubConnectionID,
                 repository_id: submission.repository.id,
                 repository_name: submission.repository.fullName,
                 title: title,
@@ -568,8 +618,10 @@ final class SupabaseTaskService: TaskServiceProtocol {
                 feature_branch: featureBranch,
                 provider_kind: submission.providerKind.rawValue,
                 selected_model: submission.selectedModel,
+                execution_target: submission.executionTarget.rawValue,
                 status: TaskStatus.queued.rawValue,
-                auto_fallback_enabled: submission.autoFallbackEnabled
+                auto_fallback_enabled: submission.autoFallbackEnabled,
+                idempotency_key: UUID().uuidString
             )
         )
         guard let created = inserted.first else {
@@ -728,9 +780,11 @@ final class SupabasePreviewService: PreviewServiceProtocol {
 @MainActor
 final class SupabaseProjectExplorerService: ProjectExplorerServiceProtocol {
     private let client: SupabaseHTTPClient
+    private let activeProfileID: () -> UUID?
 
-    init(client: SupabaseHTTPClient) {
+    init(client: SupabaseHTTPClient, activeProfileID: @escaping () -> UUID? = { nil }) {
         self.client = client
+        self.activeProfileID = activeProfileID
     }
 
     func fetchTree(repositoryID: UUID, branch: String?) async throws -> (branch: String, entries: [RepoTreeEntry]) {
@@ -790,13 +844,14 @@ final class SupabaseProjectExplorerService: ProjectExplorerServiceProtocol {
     }
 
     func fetchProjectMemory(repositoryID: UUID) async throws -> ProjectMemory? {
-        let rows: [SupabaseProjectMemoryRow] = try await client.restGet(
-            "project_memories",
-            queryItems: [
-                URLQueryItem(name: "repository_id", value: "eq.\(repositoryID.uuidString)"),
-                URLQueryItem(name: "limit", value: "1")
-            ]
-        )
+        var items = [
+            URLQueryItem(name: "repository_id", value: "eq.\(repositoryID.uuidString)"),
+            URLQueryItem(name: "limit", value: "1")
+        ]
+        if let profileID = activeProfileID() {
+            items.append(URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"))
+        }
+        let rows: [SupabaseProjectMemoryRow] = try await client.restGet("project_memories", queryItems: items)
         return rows.first?.toDomain()
     }
 
@@ -804,17 +859,21 @@ final class SupabaseProjectExplorerService: ProjectExplorerServiceProtocol {
         guard let userID = client.currentSession?.userID else {
             throw SupabaseClientError.unauthenticated
         }
+        let profileID = activeProfileID()
         struct UpsertBody: Encodable {
             let user_id: UUID
+            let workspace_profile_id: UUID?
             let repository_id: UUID
             let summary: String
             let conventions: String
         }
+        let conflict = profileID != nil ? "workspace_profile_id,repository_id" : "user_id,repository_id"
         let rows: [SupabaseProjectMemoryRow] = try await client.restUpsert(
             "project_memories",
-            onConflict: "user_id,repository_id",
+            onConflict: conflict,
             body: UpsertBody(
                 user_id: userID,
+                workspace_profile_id: profileID,
                 repository_id: repositoryID,
                 summary: summary,
                 conventions: architectureNotes ?? ""

@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       action:
-        description: "Worker action: start | revise | push | create_pr"
+        description: "Worker action: start | revise | push | create_pr | retry | rollback | answer_question"
         required: true
         default: "start"
         type: string
@@ -63,6 +63,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           AGENTHUB_WORKER_CALLBACK_SECRET: ${{ secrets.AGENTHUB_WORKER_CALLBACK_SECRET }}
+          AGENTHUB_CREDENTIAL_ENCRYPTION_KEY: ${{ secrets.AGENTHUB_CREDENTIAL_ENCRYPTION_KEY }}
           AGENTHUB_TOKEN: ${{ secrets.AGENTHUB_TOKEN }}
           GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
           GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}

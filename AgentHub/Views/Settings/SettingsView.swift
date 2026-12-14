@@ -38,6 +38,22 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
 
+                    Button {
+                        environment.workspaceStore.switchProfile(nil)
+                    } label: {
+                        Text("Switch Workspace Profile")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(AppTheme.hairlineBorder, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+
                     if let banner = viewModel.statusBannerMessage {
                         Text(banner)
                             .font(.caption)
@@ -57,9 +73,9 @@ struct SettingsView: View {
                     .foregroundStyle(AppTheme.textPrimary)
             }
         }
-        .confirmationDialog("Sign Out & Reset?", isPresented: $showResetConfirmation) {
-            Button("Sign Out & Reset Mock Data", role: .destructive) {
-                Task { await viewModel.signOutAndReset() }
+        .confirmationDialog("Sign Out of AgentHub?", isPresented: $showResetConfirmation) {
+            Button("Sign Out", role: .destructive) {
+                Task { await environment.signOutAll() }
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -79,10 +95,10 @@ struct SettingsView: View {
                         .overlay(Circle().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Developer")
+                        Text(environment.workspaceStore.activeProfile?.name ?? "Workspace")
                             .font(.headline.weight(.bold))
                             .foregroundStyle(AppTheme.textPrimary)
-                        Text(viewModel.signedInEmail ?? "pro.dev@swaplyone.dev")
+                        Text(viewModel.signedInEmail ?? "Supabase authentication required")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
@@ -102,10 +118,23 @@ struct SettingsView: View {
         SectionCard(padding: 0) {
             VStack(spacing: 0) {
                 NavigationLink {
-                    ConnectedAccountsDetailView(viewModel: viewModel)
+                    AccountConnectionsView(environment: environment)
                 } label: {
-                    settingsRow(title: "Connected Accounts", trailing: viewModel.isLiveSupabaseActive ? "Live" : nil) {
+                    settingsRow(title: "Workspace Accounts", trailing: environment.workspaceStore.activeAntigravityAccount != nil ? "Connected" : "Setup") {
                         GitHubMarkBadge(size: 24)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 54)
+
+                NavigationLink {
+                    BackendReadinessDetailView(viewModel: viewModel)
+                } label: {
+                    settingsRow(title: "Cloud & Backend Config", trailing: viewModel.isLiveSupabaseActive ? "Live" : "Offline") {
+                        Image(systemName: "server.rack")
+                            .font(.system(size: 18))
+                            .foregroundStyle(AppTheme.fujiBlue)
                     }
                 }
                 .buttonStyle(.plain)
@@ -218,8 +247,8 @@ private struct ConnectedAccountsDetailView: View {
 
     var body: some View {
         Form {
-            Section("GitHub App (Phase 2)") {
-                LabeledContent("Mode", value: viewModel.isLiveSupabaseActive ? "Live GitHub Sync" : "Mocked (4 Repositories)")
+            Section("GitHub Synchronization") {
+                LabeledContent("Mode", value: viewModel.isLiveSupabaseActive ? "Live GitHub Sync" : "Sign In Required")
                 LabeledContent("Branch Policy", value: "Feature branches only")
                 LabeledContent("Main Auto-Merge", value: "Disabled")
 
@@ -245,7 +274,7 @@ private struct BackendReadinessDetailView: View {
 
     var body: some View {
         Form {
-            Section("Supabase Connection (Phase 2)") {
+            Section("Supabase Connection") {
                 TextField("https://your-project.supabase.co", text: $viewModel.settings.supabaseProjectURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -253,7 +282,7 @@ private struct BackendReadinessDetailView: View {
                 TextField("Supabase Publishable / Anon Key", text: $viewModel.settings.supabaseAnonKeyPlaceholder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                LabeledContent("Mode", value: viewModel.isLiveSupabaseActive ? "Live Supabase Active" : (viewModel.settings.isSupabaseConfigured ? "Configured (Sign In Required)" : "Mock Mode"))
+                LabeledContent("Mode", value: viewModel.isLiveSupabaseActive ? "Live Supabase Active" : (viewModel.settings.isSupabaseConfigured ? "Configured (Sign In Required)" : "Not Configured"))
             }
 
             Section("Supabase Auth") {
@@ -332,14 +361,10 @@ private struct AboutAgentHubView: View {
                 .padding(.vertical, 4)
             }
             Section("AgentHub iOS") {
-                LabeledContent("Version", value: "1.0 (Phase 1 Foundation)")
+                LabeledContent("Edition", value: "Sakura Edition · Multi-Profile Cloud")
                 LabeledContent("Architecture", value: "SwiftUI + MVVM")
-                LabeledContent("Cloud Worker", value: "Planned (Phase 2–3)")
-            }
-            Section("Mock Data") {
-                Button("Reset Mock Tasks & Conversations", role: .destructive) {
-                    Task { await viewModel.resetMockData() }
-                }
+                LabeledContent("Primary Engine", value: "Google Antigravity SDK")
+                LabeledContent("Cloud Runners", value: "GitHub Actions + Docker Worker")
             }
         }
         .navigationTitle("About AgentHub")

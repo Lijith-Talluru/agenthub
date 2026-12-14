@@ -66,7 +66,7 @@ Deno.serve(async (req: Request) => {
   }
 
   if (body.action === "cancel") {
-    const { data: updated, error: cancelError } = await supabase
+    const { data: updateErrResult, error: cancelError } = await supabase
       .from("tasks")
       .update({
         cancel_requested: true,
@@ -75,9 +75,21 @@ Deno.serve(async (req: Request) => {
       .eq("id", task.id)
       .select()
       .single();
+    const updated = updateErrResult;
 
     if (cancelError) {
       return errorResponse(cancelError.message, 400);
+    }
+    const adminKeyCancel = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
+    if (adminKeyCancel) {
+      const sbAdmin = createClient(supabaseUrl, adminKeyCancel);
+      await sbAdmin.from("audit_events").insert({
+        user_id: userData.user.id,
+        workspace_profile_id: task.workspace_profile_id ?? null,
+        event_type: "task.cancelled",
+        resource_type: "tasks",
+        resource_id: task.id,
+      });
     }
     return jsonResponse({ task: updated, dispatched: false, action: "cancel" });
   }
@@ -190,6 +202,92 @@ Deno.serve(async (req: Request) => {
       .from("tasks")
       .update({ status: "REVISION_REQUESTED", progress: 0.35 })
       .eq("id", task.id);
+  }
+
+  // Verify selected Antigravity account is still connected before dispatching coding execution.
+  if (
+    ["start", "revise", "retry", "answer_question"].includes(body.action) &&
+    task.antigravity_account_id &&
+    task.provider_kind === "AntigravitySDKProvider"
+  ) {
+    const { data: acct } = await supabase
+      .from("antigravity_accounts")
+      .select("id, auth_status, workspace_profile_id")
+      .eq("id", task.antigravity_account_id)
+      .single();
+    if (!acct || (task.workspace_profile_id && acct.workspace_profile_id !== task.workspace_profile_id)) {
+      return errorResponse("Antigravity account does not belong to this task's workspace profile.", 403);
+    }
+    if (acct.auth_status !== "connected") {
+      return errorResponse("Selected Antigravity account is disconnected or expired. Reconnect it before running.", 409);
+    }
+  }
+
+  // Audit every worker dispatch action.
+  const adminKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
+  const supabaseAdmin = adminKey ? createClient(supabaseUrl, adminKey) : null;
+  if (supabaseAdmin) {
+    await supabaseAdmin.from("audit_events").insert({
+      user_id: userData.user.id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
+      event_type: `task.${body.action}`,
+      resource_type: "tasks",
+      resource_id: task.id,
+      metadata: {
+        provider_kind: task.provider_kind,
+        antigravity_account_id: task.antigravity_account_id ?? null,
+        execution_target: task.execution_target ?? "github_actions",
+      },
+    });
+  }
+
+  // Execution Provider Abstraction: route to a registered container/VM worker if configured & requested.
+  if (task.execution_target === "container_worker" && supabaseAdmin) {
+    const { data: worker } = await supabaseAdmin
+      .from("cloud_workers")
+      .select("*")
+      .in("worker_kind", ["docker_container", "persistent_vm"])
+      .eq("status", "online")
+      .not("endpoint_url", "is", null)
+      .order("last_heartbeat_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!worker?.endpoint_url) {
+      return errorResponse("No online container/VM worker available for execution_target='container_worker'.", 503);
+    }
+
+    const callbackSecret = Deno.env.get("AGENTHUB_WORKER_CALLBACK_SECRET") ?? "";
+    const payloadStr = JSON.stringify({
+      task_id: task.id,
+      action: body.action,
+      pr_title: body.pr_title ?? task.title,
+      pr_body: body.pr_body ?? "",
+    });
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(callbackSecret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadStr));
+    const sigHex = Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+
+    const vmResp = await fetch(`${String(worker.endpoint_url).replace(/\/+$/, "")}/dispatch`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-AgentHub-Signature": `sha256=${sigHex}`,
+      },
+      body: payloadStr,
+    });
+    if (!vmResp.ok) {
+      const detail = await vmResp.text();
+      return errorResponse(`Container worker dispatch failed (${vmResp.status}): ${detail}`, 502);
+    }
+    await supabaseAdmin.from("tasks").update({ worker_id: worker.id }).eq("id", task.id);
+    return jsonResponse({ dispatched: true, execution_target: "container_worker", worker_id: worker.id, task_id: task.id, action: body.action }, 202);
   }
 
   // Dispatch external GitHub Actions Cloud Worker (Phase 3 executes inside the runner, never here).

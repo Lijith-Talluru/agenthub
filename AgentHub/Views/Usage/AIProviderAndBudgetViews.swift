@@ -2,7 +2,6 @@ import SwiftUI
 
 struct AIProviderManagementView: View {
     @Bindable var store: AIUsageStore
-    @State private var fallbackTestMessage: String?
 
     var body: some View {
         Form {
@@ -14,37 +13,26 @@ struct AIProviderManagementView: View {
             }
 
             Section("Provider Status") {
-                ForEach(store.providerStatuses) { status in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(status.providerKind.displayName)
-                                .font(.subheadline.weight(.semibold))
-                            Text(status.statusMessage)
-                                .font(.caption)
-                                .foregroundStyle(status.isRateLimited ? AppTheme.mutedVermilion : AppTheme.textSecondary)
-                        }
-                        Spacer()
-                        Text(status.isConfigured ? (status.isAvailable ? "Ready" : "Unavailable") : "Not Configured")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(status.isAvailable ? AppTheme.sakuraSuccess : AppTheme.textMuted)
-                    }
-                }
-            }
-
-            Section("Phase 1 Simulation Controls") {
-                Button("Simulate Gemini Quota Exhaustion") {
-                    store.simulateGeminiQuotaExhaustion()
-                    let eval = store.evaluateFallback(from: .gemini)
-                    fallbackTestMessage = eval.notice ?? "Resolved provider: \(eval.resolved.displayName)"
-                }
-                Button("Restore Healthy Quotas") {
-                    store.restoreHealthyQuotas()
-                    fallbackTestMessage = "Restored healthy Gemini quota state."
-                }
-                if let fallbackTestMessage {
-                    Text(fallbackTestMessage)
+                if store.providerStatuses.isEmpty {
+                    Text("No live provider telemetry yet. Connect an Antigravity account in Workspace Accounts and run a cloud task.")
                         .font(.caption)
-                        .foregroundStyle(AppTheme.inkBlack)
+                        .foregroundStyle(AppTheme.textSecondary)
+                } else {
+                    ForEach(store.providerStatuses) { status in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(status.providerKind.displayName)
+                                    .font(.subheadline.weight(.semibold))
+                                Text(status.statusMessage)
+                                    .font(.caption)
+                                    .foregroundStyle(status.isRateLimited ? AppTheme.mutedVermilion : AppTheme.textSecondary)
+                            }
+                            Spacer()
+                            Text(status.isConfigured ? (status.isAvailable ? "Ready" : "Unavailable") : "Not Configured")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(status.isAvailable ? AppTheme.sakuraSuccess : AppTheme.textMuted)
+                        }
+                    }
                 }
             }
         }

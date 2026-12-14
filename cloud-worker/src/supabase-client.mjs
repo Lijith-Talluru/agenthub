@@ -27,6 +27,41 @@ export class SupabaseWorkerClient {
   }
 
   async fetchTaskBundle(taskId) {
+    if (this.callbackSecret && !this.serviceRoleKey) {
+      const rawBody = JSON.stringify({ task_id: taskId });
+      const signature = signCallbackPayload(this.callbackSecret, rawBody);
+      const resp = await this.fetchImpl(`${this.supabaseUrl}/functions/v1/worker-bundle`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-AgentHub-Signature": signature,
+        },
+        body: rawBody,
+      });
+      if (!resp.ok) {
+        throw new Error(`worker-bundle failed (${resp.status}): ${await resp.text()}`);
+      }
+      return resp.json();
+    }
+
+    if (this.callbackSecret) {
+      try {
+        const rawBody = JSON.stringify({ task_id: taskId });
+        const signature = signCallbackPayload(this.callbackSecret, rawBody);
+        const resp = await this.fetchImpl(`${this.supabaseUrl}/functions/v1/worker-bundle`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-AgentHub-Signature": signature,
+          },
+          body: rawBody,
+        });
+        if (resp.ok) return resp.json();
+      } catch {
+        // Fall through to service-role REST if worker-bundle isn't reachable
+      }
+    }
+
     const tasks = await this.restGet(`tasks?id=eq.${encodeURIComponent(taskId)}&select=*`);
     const task = tasks[0];
     if (!task) throw new Error(`Task ${taskId} not found.`);
@@ -51,10 +86,26 @@ export class SupabaseWorkerClient {
       `project_memories?repository_id=eq.${encodeURIComponent(task.repository_id)}&user_id=eq.${encodeURIComponent(task.user_id)}&limit=1`,
     ).catch(() => []);
 
-    return { task, repository, installation, messages, projectMemory: memories[0] ?? null };
+    return {
+      task,
+      repository,
+      installation,
+      messages,
+      projectMemory: memories[0] ?? null,
+      antigravityCredentials: null,
+      githubToken: null,
+    };
   }
 
   async isCancellationRequested(taskId) {
+    if (!this.serviceRoleKey && this.callbackSecret) {
+      try {
+        const bundle = await this.fetchTaskBundle(taskId);
+        return Boolean(bundle?.task?.cancel_requested || bundle?.task?.status === "CANCELLED");
+      } catch {
+        return false;
+      }
+    }
     const rows = await this.restGet(`tasks?id=eq.${encodeURIComponent(taskId)}&select=cancel_requested,status`);
     const row = rows[0];
     return Boolean(row?.cancel_requested || row?.status === "CANCELLED");

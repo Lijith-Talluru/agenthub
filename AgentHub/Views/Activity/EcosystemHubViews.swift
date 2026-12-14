@@ -16,8 +16,8 @@ struct ActiveLiveTasksView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     PhaseBannerView(
-                        title: "Phase 1 · ActivityKit Design Previews",
-                        message: "Stages use meaningful execution milestones instead of fabricated progress percentages. Native ActivityKit widgets connect in Phase 2."
+                        title: "ActivityKit Live Execution Stages",
+                        message: "Live Activities use verified worker stages instead of fabricated progress percentages."
                     )
 
                     if activeTasks.isEmpty {
@@ -193,8 +193,8 @@ struct WidgetSetupGuideView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     PhaseBannerView(
-                        title: "Phase 1 · WidgetKit & Lock Screen UI Gallery",
-                        message: "All 9 Home Screen widgets and 4 Lock Screen accessory designs follow the Sakura Edition design system. Native WidgetKit extension + App Group sharing arrive in Phase 2."
+                        title: "WidgetKit & Lock Screen Gallery",
+                        message: "All 9 Home Screen widgets and 4 Lock Screen accessory layouts follow the Sakura Edition design system and read cached snapshots from App Groups."
                     )
 
                     Picker("Widget Data State", selection: $previewState) {

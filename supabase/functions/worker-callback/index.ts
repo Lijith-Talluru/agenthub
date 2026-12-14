@@ -28,6 +28,28 @@ Deno.serve(async (req: Request) => {
     return errorResponse("Invalid JSON", 400);
   }
 
+  // Optional worker heartbeat / registration call
+  if (payload.worker_heartbeat && typeof payload.worker_heartbeat === "object") {
+    const hb = payload.worker_heartbeat as Record<string, unknown>;
+    const supabaseUrlHb = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseKeyHb = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
+    const sbHb = createClient(supabaseUrlHb, supabaseKeyHb);
+    await sbHb.from("cloud_workers").upsert(
+      {
+        name: String(hb.name ?? "container-worker"),
+        worker_kind: String(hb.worker_kind ?? "docker_container"),
+        status: String(hb.status ?? "online"),
+        endpoint_url: hb.endpoint_url ? String(hb.endpoint_url) : null,
+        capabilities: typeof hb.capabilities === "object" && hb.capabilities ? hb.capabilities : {},
+        last_heartbeat_at: new Date().toISOString(),
+      },
+      { onConflict: "name" },
+    );
+    if (!payload.task_id) {
+      return jsonResponse({ ok: true, heartbeat: true });
+    }
+  }
+
   const taskId = String(payload.task_id ?? "");
   if (!taskId) {
     return errorResponse("task_id is required", 400);
@@ -69,10 +91,22 @@ Deno.serve(async (req: Request) => {
     if (updateErr) return errorResponse(updateErr.message, 400);
   }
 
+  if (payload.auth_expired === true && task.antigravity_account_id) {
+    await supabase
+      .from("antigravity_accounts")
+      .update({
+        auth_status: "expired",
+        last_error: String(payload.error_message ?? "Antigravity authentication expired or was rejected."),
+      })
+      .eq("id", task.antigravity_account_id);
+  }
+
   if (payload.usage_record && typeof payload.usage_record === "object") {
     const usage = payload.usage_record as Record<string, unknown>;
     await supabase.from("ai_usage_records").insert({
       user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
+      antigravity_account_id: task.antigravity_account_id ?? null,
       task_id: taskId,
       provider_kind: String(usage.provider_kind ?? payload.provider_kind ?? task.provider_kind),
       model: String(usage.model ?? task.selected_model),
@@ -186,16 +220,16 @@ Deno.serve(async (req: Request) => {
 
   if (payload.project_memory_update && typeof payload.project_memory_update === "object") {
     const mem = payload.project_memory_update as Record<string, unknown>;
-    await supabase.from("project_memories").upsert(
-      {
-        user_id: task.user_id,
-        repository_id: task.repository_id,
-        summary: String(mem.summary ?? ""),
-        conventions: String(mem.conventions ?? ""),
-        recent_decisions: Array.isArray(mem.recent_decisions) ? mem.recent_decisions : [],
-      },
-      { onConflict: "user_id,repository_id" },
-    );
+    const memRecord: Record<string, unknown> = {
+      user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
+      repository_id: task.repository_id,
+      summary: String(mem.summary ?? ""),
+      conventions: String(mem.conventions ?? ""),
+      recent_decisions: Array.isArray(mem.recent_decisions) ? mem.recent_decisions : [],
+    };
+    const conflictCols = task.workspace_profile_id ? "workspace_profile_id,repository_id" : "user_id,repository_id";
+    await supabase.from("project_memories").upsert(memRecord, { onConflict: conflictCols });
   }
 
   if (payload.agent_question && typeof payload.agent_question === "object") {
@@ -209,6 +243,7 @@ Deno.serve(async (req: Request) => {
     });
     await supabase.from("notifications").insert({
       user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
       task_id: taskId,
       category: "AGENT_NEEDS_INPUT",
       title: String(q.question ?? "Agent needs your input"),
@@ -232,6 +267,7 @@ Deno.serve(async (req: Request) => {
     });
     await supabase.from("notifications").insert({
       user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
       task_id: taskId,
       category: "TASK_APPROVAL",
       title: `${task.title} is ready!`,
@@ -253,6 +289,7 @@ Deno.serve(async (req: Request) => {
     });
     await supabase.from("notifications").insert({
       user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
       task_id: taskId,
       category: "AGENT_COMPLETED",
       title: `PR #${payload.pull_request_number} opened`,
@@ -265,6 +302,7 @@ Deno.serve(async (req: Request) => {
   } else if (payload.status === "FAILED" && task.status !== "FAILED") {
     await supabase.from("notifications").insert({
       user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
       task_id: taskId,
       category: "AGENT_FAILED",
       title: `${task.title} failed`,

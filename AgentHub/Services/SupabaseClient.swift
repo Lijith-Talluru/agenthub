@@ -209,6 +209,14 @@ final class SupabaseHTTPClient {
         return try decoder.decode(T.self, from: data)
     }
 
+    func restDelete(_ path: String, queryItems: [URLQueryItem]) async throws {
+        guard let base = baseURL, isConfigured else { throw SupabaseClientError.notConfigured }
+        let token = try await validAccessToken()
+        var components = URLComponents(url: base.appending(path: "rest/v1/\(path)"), resolvingAgainstBaseURL: false)!
+        components.queryItems = queryItems
+        _ = try await sendRawRequest(url: components.url!, method: "DELETE", body: nil, bearerToken: token)
+    }
+
     // MARK: - Helpers
 
     private func sendRawRequest(
@@ -271,5 +279,121 @@ final class SupabaseHTTPClient {
             ?? (dict["message"] as? String)
             ?? (dict["error"] as? String)
             ?? (dict["msg"] as? String)
+    }
+}
+
+@MainActor
+final class SupabaseRealtimeSubscriber {
+    enum ConnectionState: String {
+        case disconnected = "Offline"
+        case connecting = "Connecting"
+        case connected = "Live"
+    }
+
+    private(set) var connectionState: ConnectionState = .disconnected
+    private var webSocketTask: URLSessionWebSocketTask?
+    private var receiveTask: Task<Void, Never>?
+    private var heartbeatTask: Task<Void, Never>?
+    private var refCounter: Int = 1
+
+    func connect(client: SupabaseHTTPClient, onChange: @escaping @MainActor (String) -> Void) async {
+        disconnect()
+        guard let base = client.baseURL,
+              let host = base.host,
+              !client.publishableKey.isEmpty,
+              let token = try? await client.validAccessToken() else {
+            connectionState = .disconnected
+            return
+        }
+
+        var components = URLComponents()
+        components.scheme = "wss"
+        components.host = host
+        components.path = "/realtime/v1/websocket"
+        components.queryItems = [
+            URLQueryItem(name: "apikey", value: client.publishableKey),
+            URLQueryItem(name: "vsn", value: "1.0.0")
+        ]
+        guard let wsURL = components.url else { return }
+
+        connectionState = .connecting
+        let socket = URLSession.shared.webSocketTask(with: wsURL)
+        webSocketTask = socket
+        socket.resume()
+
+        let tables = ["tasks", "task_logs", "task_messages", "agent_questions", "notifications", "antigravity_accounts"]
+        let changes = tables.map { ["event": "*", "schema": "public", "table": $0] }
+        let joinPayload: [String: Any] = [
+            "topic": "realtime:agenthub-workspace",
+            "event": "phx_join",
+            "payload": [
+                "config": [
+                    "postgres_changes": changes
+                ],
+                "access_token": token
+            ],
+            "ref": String(nextRef())
+        ]
+        await sendJSON(joinPayload)
+        connectionState = .connected
+
+        heartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(25))
+                if Task.isCancelled { break }
+                guard let self else { break }
+                let hb: [String: Any] = [
+                    "topic": "phoenix",
+                    "event": "heartbeat",
+                    "payload": [:] as [String: Any],
+                    "ref": String(self.nextRef())
+                ]
+                await self.sendJSON(hb)
+            }
+        }
+
+        receiveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    guard let msg = try await socket.receive() as URLSessionWebSocketTask.Message? else { break }
+                    if case .string(let text) = msg,
+                       let data = text.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let event = obj["event"] as? String,
+                       event == "postgres_changes" {
+                        let payload = obj["payload"] as? [String: Any]
+                        let dataObj = payload?["data"] as? [String: Any]
+                        let table = (dataObj?["table"] as? String) ?? "unknown"
+                        await onChange(table)
+                    }
+                } catch {
+                    await MainActor.run { [weak self] in
+                        self?.connectionState = .disconnected
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    func disconnect() {
+        receiveTask?.cancel()
+        heartbeatTask?.cancel()
+        webSocketTask?.cancel(with: .goingAway, reason: nil)
+        receiveTask = nil
+        heartbeatTask = nil
+        webSocketTask = nil
+        connectionState = .disconnected
+    }
+
+    private func nextRef() -> Int {
+        refCounter += 1
+        return refCounter
+    }
+
+    private func sendJSON(_ dict: [String: Any]) async {
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let str = String(data: data, encoding: .utf8) else { return }
+        try? await webSocketTask?.send(.string(str))
     }
 }

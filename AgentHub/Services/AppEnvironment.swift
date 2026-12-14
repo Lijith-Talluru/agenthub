@@ -111,6 +111,10 @@ final class TaskStore: TaskServiceProtocol {
         return updated
     }
 
+    func clearLocalCache() {
+        tasks = []
+    }
+
     func resetMockData() async {
         await mockService.resetMockData()
         if !isLiveProvider() {
@@ -241,7 +245,11 @@ final class ProjectExplorerStore: ProjectExplorerServiceProtocol {
 @MainActor
 @Observable
 final class AppEnvironment {
+    private static let settingsDefaultsKey = "agenthub.backend_settings.v1"
+
     let supabaseClient: SupabaseHTTPClient
+    let realtimeSubscriber: SupabaseRealtimeSubscriber
+    let workspaceStore: WorkspaceStore
     let mockTaskService: MockTaskService
     let mockRepositoryService: MockRepositoryService
     let taskService: TaskStore
@@ -260,6 +268,7 @@ final class AppEnvironment {
         didSet {
             supabaseClient.projectURLString = settings.supabaseProjectURL
             supabaseClient.publishableKey = settings.supabaseAnonKeyPlaceholder
+            Self.saveSettings(settings)
         }
     }
 
@@ -267,6 +276,7 @@ final class AppEnvironment {
     var selectedTaskIDForNavigation: UUID?
     var preselectedRepositoryForNewTask: RepositoryProject?
     var isPresentingNewTaskModal: Bool = false
+    var isPresentingProfileSwitcher: Bool = false
     var activeDeepLink: AgentHubDeepLink? = nil
 
     var isLiveSupabaseActive: Bool {
@@ -277,35 +287,45 @@ final class AppEnvironment {
         mockTaskService: MockTaskService? = nil,
         mockRepositoryService: MockRepositoryService? = nil,
         providerRegistry: CodingProviderRegistryProtocol? = nil,
-        settings: BackendReadinessSettings = .default,
+        settings: BackendReadinessSettings? = nil,
         supabaseClient: SupabaseHTTPClient? = nil,
         aiUsageStore: AIUsageStore? = nil,
         notificationStore: NotificationCenterStore? = nil
     ) {
-        let resolvedMockTaskService = mockTaskService ?? MockTaskService()
-        let resolvedMockRepositoryService = mockRepositoryService ?? MockRepositoryService()
+        let resolvedMockTaskService = mockTaskService ?? MockTaskService(initialTasks: [])
+        let resolvedMockRepositoryService = mockRepositoryService ?? MockRepositoryService(repositories: [])
         let resolvedProviderRegistry = providerRegistry ?? MockCodingProviderRegistry()
+        let resolvedSettings = settings ?? Self.loadSavedSettings()
         let resolvedSupabaseClient = supabaseClient ?? SupabaseHTTPClient()
         let resolvedAIUsageStore = aiUsageStore ?? AIUsageStore()
         let resolvedNotificationStore = notificationStore ?? NotificationCenterStore()
+        let resolvedRealtime = SupabaseRealtimeSubscriber()
 
         self.mockTaskService = resolvedMockTaskService
         self.mockRepositoryService = resolvedMockRepositoryService
         self.providerRegistry = resolvedProviderRegistry
-        self.settings = settings
+        self.settings = resolvedSettings
         self.supabaseClient = resolvedSupabaseClient
+        self.realtimeSubscriber = resolvedRealtime
         self.aiUsageStore = resolvedAIUsageStore
         self.notificationStore = resolvedNotificationStore
         self.notificationManager = AgentHubNotificationManager()
-        self.supabaseClient.projectURLString = settings.supabaseProjectURL
-        self.supabaseClient.publishableKey = settings.supabaseAnonKeyPlaceholder
-
-        let liveTasks = SupabaseTaskService(client: resolvedSupabaseClient)
-        let liveRepos = SupabaseRepositoryService(client: resolvedSupabaseClient)
-        let livePreviews = SupabasePreviewService(client: resolvedSupabaseClient)
-        let liveExplorer = SupabaseProjectExplorerService(client: resolvedSupabaseClient)
+        self.supabaseClient.projectURLString = resolvedSettings.supabaseProjectURL
+        self.supabaseClient.publishableKey = resolvedSettings.supabaseAnonKeyPlaceholder
 
         var liveCheck: () -> Bool = { false }
+        let wsStore = WorkspaceStore(client: resolvedSupabaseClient, isLiveProvider: { liveCheck() })
+        self.workspaceStore = wsStore
+
+        let activeProfileLookup: () -> UUID? = { [weak wsStore] in
+            wsStore?.activeProfile?.id
+        }
+
+        let liveTasks = SupabaseTaskService(client: resolvedSupabaseClient, activeProfileID: activeProfileLookup)
+        let liveRepos = SupabaseRepositoryService(client: resolvedSupabaseClient, activeProfileID: activeProfileLookup)
+        let livePreviews = SupabasePreviewService(client: resolvedSupabaseClient)
+        let liveExplorer = SupabaseProjectExplorerService(client: resolvedSupabaseClient, activeProfileID: activeProfileLookup)
+
         let store = TaskStore(mockService: resolvedMockTaskService, liveService: liveTasks, isLiveProvider: { liveCheck() })
         let repoStore = RepositoryStore(mockService: resolvedMockRepositoryService, liveService: liveRepos, isLiveProvider: { liveCheck() })
         let prevStore = PreviewStore(
@@ -333,6 +353,75 @@ final class AppEnvironment {
         }
         self.notificationManager.configure(environment: self)
         self.syncSharedSnapshots(for: store.tasks)
+    }
+
+    func selectWorkspaceProfile(_ profile: WorkspaceProfile) async {
+        // Clear previous profile's cached state before loading new workspace
+        taskService.clearLocalCache()
+        notificationStore.clearEvents()
+        aiUsageStore.resetToUnavailable()
+
+        await workspaceStore.selectProfile(profile)
+        await reloadActiveWorkspaceData()
+        await connectRealtime()
+    }
+
+    func reloadActiveWorkspaceData() async {
+        guard isLiveSupabaseActive, let profileID = workspaceStore.activeProfile?.id else { return }
+        async let reposFetch = try? repositoryService.fetchRepositories()
+        async let tasksFetch = try? taskService.fetchTasks()
+        async let usageRefresh: Void = aiUsageStore.refreshFromSupabase(client: supabaseClient, profileID: profileID)
+        async let notifRefresh: Void = notificationStore.refreshFromSupabase(client: supabaseClient, profileID: profileID)
+        _ = await (reposFetch, tasksFetch, usageRefresh, notifRefresh)
+    }
+
+    func connectRealtime() async {
+        guard isLiveSupabaseActive else {
+            realtimeSubscriber.disconnect()
+            return
+        }
+        await realtimeSubscriber.connect(client: supabaseClient) { [weak self] table in
+            guard let self else { return }
+            switch table {
+            case "notifications":
+                await self.notificationStore.refreshFromSupabase(
+                    client: self.supabaseClient,
+                    profileID: self.workspaceStore.activeProfile?.id
+                )
+            case "antigravity_accounts":
+                await self.workspaceStore.loadAccountsForActiveProfile()
+            default:
+                _ = try? await self.taskService.fetchTasks()
+                if let navID = self.selectedTaskIDForNavigation {
+                    _ = try? await self.taskService.fetchTask(id: navID)
+                }
+            }
+        }
+    }
+
+    func signOutAll() async {
+        realtimeSubscriber.disconnect()
+        await supabaseClient.signOut()
+        workspaceStore.clearActiveWorkspaceState()
+        taskService.clearLocalCache()
+        notificationStore.clearEvents()
+        aiUsageStore.resetToUnavailable()
+        selectedTaskIDForNavigation = nil
+        selectedTab = .dashboard
+    }
+
+    private static func loadSavedSettings() -> BackendReadinessSettings {
+        guard let data = UserDefaults.standard.data(forKey: settingsDefaultsKey),
+              let decoded = try? JSONDecoder().decode(BackendReadinessSettings.self, from: data) else {
+            return .default
+        }
+        return decoded
+    }
+
+    private static func saveSettings(_ settings: BackendReadinessSettings) {
+        if let data = try? JSONEncoder().encode(settings) {
+            UserDefaults.standard.set(data, forKey: settingsDefaultsKey)
+        }
     }
 
     func syncSharedSnapshots(for tasks: [AgentTask]) {

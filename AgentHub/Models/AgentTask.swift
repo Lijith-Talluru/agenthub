@@ -79,6 +79,10 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
     var lastCheckpointStage: String?
     var rollbackCommitSHA: String?
     var pendingQuestions: [AgentQuestion]
+    var workspaceProfileID: UUID?
+    var antigravityAccountID: UUID?
+    var githubConnectionID: UUID?
+    var executionTarget: WorkerExecutionTarget
 
     init(
         id: UUID,
@@ -107,7 +111,11 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         retryCount: Int = 0,
         lastCheckpointStage: String? = nil,
         rollbackCommitSHA: String? = nil,
-        pendingQuestions: [AgentQuestion] = []
+        pendingQuestions: [AgentQuestion] = [],
+        workspaceProfileID: UUID? = nil,
+        antigravityAccountID: UUID? = nil,
+        githubConnectionID: UUID? = nil,
+        executionTarget: WorkerExecutionTarget = .githubActions
     ) {
         self.id = id
         self.displayNumber = displayNumber
@@ -136,6 +144,10 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         self.lastCheckpointStage = lastCheckpointStage
         self.rollbackCommitSHA = rollbackCommitSHA
         self.pendingQuestions = pendingQuestions
+        self.workspaceProfileID = workspaceProfileID
+        self.antigravityAccountID = antigravityAccountID
+        self.githubConnectionID = githubConnectionID
+        self.executionTarget = executionTarget
     }
 
     var totalAdditions: Int {

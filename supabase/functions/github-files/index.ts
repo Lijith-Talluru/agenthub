@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
+import { decryptSecretJson } from "../_shared/crypto-vault.ts";
 import { mintInstallationAccessToken } from "../_shared/github-app.ts";
 
 interface FilesRequest {
@@ -50,15 +51,27 @@ Deno.serve(async (req: Request) => {
     return errorResponse("Repository not found or access denied", 404);
   }
 
-  let githubToken =
-    Deno.env.get("GITHUB_REPO_TOKEN") ??
-    Deno.env.get("GITHUB_WORKER_DISPATCH_TOKEN") ??
-    Deno.env.get("AGENTHUB_TOKEN") ??
-    "";
+  let githubToken = "";
+
+  if (repo.github_connection_id) {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
+    const supabaseAdmin = createClient(supabaseUrl, serviceKey);
+    const { data: cred } = await supabaseAdmin
+      .from("account_credentials")
+      .select("encrypted_payload")
+      .eq("account_type", "github")
+      .eq("account_id", repo.github_connection_id)
+      .maybeSingle();
+    if (cred) {
+      const decrypted = await decryptSecretJson(String(cred.encrypted_payload));
+      githubToken = String(decrypted.token ?? "");
+    }
+  }
 
   const appId = Deno.env.get("GITHUB_APP_ID");
   const privateKeyPem = Deno.env.get("GITHUB_APP_PRIVATE_KEY");
-  if (appId && privateKeyPem && repo.installation_id) {
+  if (!githubToken && appId && privateKeyPem && repo.installation_id) {
     const { data: inst } = await supabase
       .from("github_installations")
       .select("github_installation_id")
@@ -67,6 +80,14 @@ Deno.serve(async (req: Request) => {
     if (inst?.github_installation_id) {
       githubToken = await mintInstallationAccessToken(Number(inst.github_installation_id), appId, privateKeyPem);
     }
+  }
+
+  if (!githubToken && !repo.workspace_profile_id) {
+    githubToken =
+      Deno.env.get("GITHUB_REPO_TOKEN") ??
+      Deno.env.get("GITHUB_WORKER_DISPATCH_TOKEN") ??
+      Deno.env.get("AGENTHUB_TOKEN") ??
+      "";
   }
 
   if (!githubToken) {

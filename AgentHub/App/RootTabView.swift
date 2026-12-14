@@ -51,10 +51,22 @@ struct RootTabView: View {
             .tag(RootTab.settings)
         }
         .tint(environment.selectedTab == .dashboard ? AppTheme.homeTabCoral : AppTheme.inkButton)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SakuraWorkspaceFooter(
+                workspaceName: environment.workspaceStore.activeProfile?.name,
+                antigravityIdentity: environment.workspaceStore.activeAntigravityAccount?.label,
+                githubLogin: environment.workspaceStore.activeGitHubConnection?.githubAccountLogin
+            ) {
+                environment.isPresentingProfileSwitcher = true
+            }
+        }
         .sheet(isPresented: $environment.isPresentingNewTaskModal) {
             NavigationStack {
                 NewTaskView(environment: environment)
             }
+        }
+        .sheet(isPresented: $environment.isPresentingProfileSwitcher) {
+            ProfileSelectionView(environment: environment, allowDismiss: true)
         }
     }
 }

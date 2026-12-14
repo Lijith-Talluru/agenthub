@@ -67,6 +67,10 @@ final class NewTaskViewModel {
     var selectedRepository: RepositoryProject?
     var selectedProvider: CodingProviderKind = .antigravitySDK
     var selectedModel: String = CodingProviderKind.antigravitySDK.defaultModel
+    var selectedAntigravityAccountID: UUID?
+    var selectedExecutionTarget: WorkerExecutionTarget = .githubActions
+    var activeWorkspaceProfileID: UUID?
+    var activeGitHubConnectionID: UUID?
     var baseBranch: String = "main"
     var promptText: String = ""
     var isSubmitting = false
@@ -159,7 +163,11 @@ final class NewTaskViewModel {
                     selectedModel: selectedModel,
                     prompt: trimmed,
                     baseBranch: baseBranch,
-                    autoFallbackEnabled: aiUsageStore?.budget.autoFallbackEnabled ?? false
+                    autoFallbackEnabled: aiUsageStore?.budget.autoFallbackEnabled ?? false,
+                    workspaceProfileID: activeWorkspaceProfileID,
+                    antigravityAccountID: selectedProvider == .antigravitySDK ? selectedAntigravityAccountID : nil,
+                    githubConnectionID: selectedRepository?.githubConnectionID ?? activeGitHubConnectionID,
+                    executionTarget: selectedExecutionTarget
                 )
             )
             promptText = ""

@@ -16,6 +16,7 @@ import { FutureManagedAntigravityProvider } from "../src/providers/future-manage
 import { detectFrameworkAndCommands, loadProjectInstructions } from "../src/project-inspector.mjs";
 import { parseUnifiedDiff, pushFeatureBranch, rollbackFeatureBranch } from "../src/git-workspace.mjs";
 import { executeWorkerTask } from "../src/run-worker.mjs";
+import { createWorkerServer } from "../src/worker-server.mjs";
 import {
   collectPreviewSourceFiles,
   deployVercelPreview,
@@ -865,5 +866,136 @@ test("executeWorkerTask injects projectMemory and handles agentQuestion pause", 
     assert.equal(callbacks.some((c) => Boolean(c.agent_question?.question)), true);
   } finally {
     await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("multi-account isolation routes Profile A vs Profile B credentials cleanly and never switches engine on auth failure", async () => {
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-multi-acct-"));
+  const seenAccounts = [];
+  const callbacks = [];
+
+  try {
+    const runWithAccount = async (accountId, secret, shouldFailAuth = false, autoFallback = true) => {
+      const fakeSupabase = {
+        async fetchTaskBundle(taskId) {
+          return {
+            task: {
+              id: taskId,
+              title: "Multi-account check",
+              repository_name: "org/repo",
+              base_branch: "main",
+              feature_branch: `agenthub/${taskId}`,
+              provider_kind: "AntigravitySDKProvider",
+              selected_model: "antigravity-agent-sdk-v1",
+              revision_count: 1,
+              auto_fallback_enabled: autoFallback,
+              workspace_profile_id: `profile-${accountId}`,
+              antigravity_account_id: accountId,
+            },
+            repository: { owner: "org", name: "repo", clone_url: "https://github.com/org/repo.git" },
+            installation: null,
+            messages: [{ sender: "user", author_label: "You", body: "Check account isolation" }],
+            antigravityCredentials: { account_id: accountId, auth_mode: "gemini_api_key", secret },
+            githubToken: `gh_tok_${accountId}`,
+          };
+        },
+        async isCancellationRequested() { return false; },
+        async emitCallback(payload) { callbacks.push(payload); return { ok: true }; },
+      };
+
+      const workspaceOps = {
+        async prepareIsolatedWorkspace({ workspaceRoot: root, taskId, accessToken }) {
+          assert.equal(accessToken, `gh_tok_${accountId}`);
+          const dir = path.join(root, taskId);
+          await fs.mkdir(dir, { recursive: true });
+          await fs.writeFile(path.join(dir, "package.json"), JSON.stringify({ dependencies: { vite: "5.0.0" } }), "utf8");
+          return { workspaceDir: dir, baseSha: "abc", mergeBaseSha: "abc", checkedOutExisting: false };
+        },
+        async collectWorkingTreeChanges() { return []; },
+        async commitWorkingTree() { return { committed: false, commitSha: "abc" }; },
+      };
+
+      return await executeWorkerTask({
+        taskId: `task-${accountId}`,
+        workspaceRoot: sandbox,
+        supabaseClient: fakeSupabase,
+        workspaceOps,
+        providerFactory: (kind) => ({
+          async execute({ antigravityAuth, isolatedHome }) {
+            seenAccounts.push({ kind, accountId: antigravityAuth.account_id, secret: antigravityAuth.secret, isolatedHome });
+            if (shouldFailAuth) {
+              throw new Error("401 unauthorized: API key expired");
+            }
+            return { summary: `Done by ${accountId}`, edits: [] };
+          },
+        }),
+        verifyFn: async () => ({ total_count: 1, passed_count: 1, failed_count: 0, lint_passed: true, build_passed: true, command: "npm test", duration_seconds: 0.1, cases: [] }),
+        previewFn: async ({ frameworkInfo }) => ({ status: "READY", url: "https://preview.swaplyone.dev", framework: frameworkInfo.framework, build_command: "npm run build", start_command: "npm run preview", build_log_excerpt: ["OK"], build_error_message: null }),
+      });
+    };
+
+    const resA = await runWithAccount("acct-A", "secret-key-A");
+    const resB = await runWithAccount("acct-B", "secret-key-B");
+    assert.equal(resA.status, "REVIEW_REQUIRED");
+    assert.equal(resB.status, "REVIEW_REQUIRED");
+    assert.equal(seenAccounts[0].secret, "secret-key-A");
+    assert.equal(seenAccounts[1].secret, "secret-key-B");
+    assert.notEqual(seenAccounts[0].isolatedHome, seenAccounts[1].isolatedHome);
+
+    // Expired/invalid Antigravity auth MUST emit auth_expired=true and NEVER fall back to Gemini
+    await assert.rejects(() => runWithAccount("acct-expired", "bad-secret", true, true), /401 unauthorized/);
+    assert.equal(callbacks.some((c) => c.auth_expired === true && c.status === "FAILED"), true);
+    assert.equal(seenAccounts.filter((s) => s.accountId === "acct-expired").every((s) => s.kind === "AntigravitySDKProvider"), true);
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("createWorkerServer enforces HMAC dispatch signatures, health endpoint, and duplicate task locks", async () => {
+  const secret = "test-worker-secret-123456";
+  let releaseTask;
+  const blocker = new Promise((resolve) => { releaseTask = resolve; });
+  const { server, gracefulShutdown } = createWorkerServer({
+    workerName: "test-docker-worker",
+    callbackSecret: secret,
+    executeFn: async () => blocker,
+    supabaseClient: { supabaseUrl: "" },
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const health = await fetch(`${base}/health`);
+    assert.equal(health.status, 200);
+    const healthJson = await health.json();
+    assert.equal(healthJson.ok, true);
+
+    const badSig = await fetch(`${base}/dispatch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-AgentHub-Signature": "sha256=deadbeef" },
+      body: JSON.stringify({ task_id: "t-1", action: "start" }),
+    });
+    assert.equal(badSig.status, 401);
+
+    const payload = JSON.stringify({ task_id: "t-1", action: "start" });
+    const sig = signCallbackPayload(secret, payload);
+    const okResp = await fetch(`${base}/dispatch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-AgentHub-Signature": sig },
+      body: payload,
+    });
+    assert.equal(okResp.status, 202);
+
+    const dupResp = await fetch(`${base}/dispatch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-AgentHub-Signature": sig },
+      body: payload,
+    });
+    assert.equal(dupResp.status, 409);
+  } finally {
+    releaseTask();
+    await gracefulShutdown();
   }
 });

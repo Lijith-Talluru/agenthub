@@ -45,6 +45,8 @@ struct RepositoryProject: Identifiable, Hashable, Codable, Sendable {
     let openTaskCount: Int
     let latestPreviewURL: URL?
     var defaultProvider: CodingProviderKind
+    var workspaceProfileID: UUID?
+    var githubConnectionID: UUID?
 
     init(
         id: UUID,
@@ -57,7 +59,9 @@ struct RepositoryProject: Identifiable, Hashable, Codable, Sendable {
         lastSyncedAt: Date,
         openTaskCount: Int,
         latestPreviewURL: URL?,
-        defaultProvider: CodingProviderKind = .antigravitySDK
+        defaultProvider: CodingProviderKind = .antigravitySDK,
+        workspaceProfileID: UUID? = nil,
+        githubConnectionID: UUID? = nil
     ) {
         self.id = id
         self.owner = owner
@@ -70,6 +74,8 @@ struct RepositoryProject: Identifiable, Hashable, Codable, Sendable {
         self.openTaskCount = openTaskCount
         self.latestPreviewURL = latestPreviewURL
         self.defaultProvider = defaultProvider
+        self.workspaceProfileID = workspaceProfileID
+        self.githubConnectionID = githubConnectionID
     }
 
     var fullName: String { "\(owner)/\(name)" }

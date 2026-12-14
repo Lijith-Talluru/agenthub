@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
+import { decryptSecretJson } from "../_shared/crypto-vault.ts";
 import { mintInstallationAccessToken } from "../_shared/github-app.ts";
 
 function detectFramework(repoName: string, language: string | null): string {
@@ -35,116 +36,106 @@ Deno.serve(async (req: Request) => {
     return errorResponse("Unauthorized", 401);
   }
 
-  const { data: installations, error: instError } = await supabase
-    .from("github_installations")
-    .select("*")
-    .eq("is_active", true);
-
-  if (instError) {
-    return errorResponse(instError.message, 400);
+  let body: { workspace_profile_id?: string; github_connection_id?: string } = {};
+  try {
+    const text = await req.text();
+    if (text.trim()) body = JSON.parse(text);
+  } catch {
+    return errorResponse("Invalid JSON body", 400);
   }
 
-  const appId = Deno.env.get("GITHUB_APP_ID");
-  const privateKeyPem = Deno.env.get("GITHUB_APP_PRIVATE_KEY");
-  const fallbackPat = Deno.env.get("GITHUB_REPO_TOKEN") ?? Deno.env.get("GITHUB_WORKER_DISPATCH_TOKEN");
-  const syncedRepos: unknown[] = [];
+  // Per-profile GitHub connection sync (strict workspace_profile_id isolation)
+  if (body.workspace_profile_id) {
+    const { data: profile, error: profErr } = await supabase
+      .from("workspace_profiles")
+      .select("id, default_github_connection_id")
+      .eq("id", body.workspace_profile_id)
+      .single();
+    if (profErr || !profile) {
+      return errorResponse("Workspace profile not found or access denied", 404);
+    }
 
-  if (appId && privateKeyPem && (installations ?? []).length > 0) {
-    for (const inst of installations ?? []) {
-      const token = await mintInstallationAccessToken(
-        Number(inst.github_installation_id),
-        appId,
-        privateKeyPem,
-      );
+    const connId = body.github_connection_id ?? profile.default_github_connection_id;
+    let ghConnQuery = supabase
+      .from("github_connections")
+      .select("*")
+      .eq("workspace_profile_id", profile.id)
+      .eq("auth_status", "connected");
+    if (connId) {
+      ghConnQuery = ghConnQuery.eq("id", connId);
+    }
+    const { data: ghConnections } = await ghConnQuery.limit(1);
+    const ghConn = ghConnections?.[0];
+    if (!ghConn) {
+      return errorResponse("Connect a GitHub account to this profile first.", 400);
+    }
 
-      const ghResp = await fetch("https://api.github.com/installation/repositories?per_page=100", {
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
+    const supabaseAdmin = createClient(supabaseUrl, serviceKey);
+    const { data: cred } = await supabaseAdmin
+      .from("account_credentials")
+      .select("encrypted_payload")
+      .eq("account_type", "github")
+      .eq("account_id", ghConn.id)
+      .maybeSingle();
+    if (!cred) {
+      return errorResponse("Stored GitHub token missing; reconnect GitHub in this profile.", 409);
+    }
+    const decrypted = await decryptSecretJson(String(cred.encrypted_payload));
+    const pat = String(decrypted.token ?? "");
+    if (!pat) {
+      return errorResponse("Invalid stored GitHub credential.", 409);
+    }
+
+    const ghResp = await fetch(
+      "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
+      {
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${pat}`,
           Accept: "application/vnd.github+json",
           "User-Agent": "AgentHub-GitHub-Sync",
         },
-      });
-
-      if (!ghResp.ok) {
-        const text = await ghResp.text();
-        return errorResponse(`GitHub API error (${ghResp.status}): ${text}`, 502);
+      },
+    );
+    if (!ghResp.ok) {
+      if (ghResp.status === 401 || ghResp.status === 403) {
+        await supabaseAdmin
+          .from("github_connections")
+          .update({ auth_status: "expired", last_error: `GitHub API returned ${ghResp.status}` })
+          .eq("id", ghConn.id);
       }
-
-      const payload = await ghResp.json();
-      const rows = (payload.repositories ?? []).map((repo: Record<string, unknown>) => {
-        const ownerObj = (repo.owner ?? {}) as Record<string, unknown>;
-        return {
-          user_id: userData.user!.id,
-          installation_id: inst.id,
-          github_repo_id: repo.id,
-          owner: String(ownerObj.login ?? inst.account_login),
-          name: String(repo.name),
-          default_branch: String(repo.default_branch ?? "main"),
-          framework: detectFramework(String(repo.name ?? ""), (repo.language as string | null) ?? null),
-          is_private: Boolean(repo.private ?? true),
-          last_synced_at: new Date().toISOString(),
-        };
-      });
-
-      if (rows.length > 0) {
-        const { data: upserted, error: upsertError } = await supabase
-          .from("repositories")
-          .upsert(rows, { onConflict: "user_id,github_repo_id" })
-          .select();
-
-        if (upsertError) {
-          return errorResponse(upsertError.message, 400);
-        }
-        syncedRepos.push(...(upserted ?? []));
-      }
+      const errText = await ghResp.text();
+      return errorResponse(`GitHub API error (${ghResp.status}): ${errText}`, 502);
     }
-    return jsonResponse({ repositories: syncedRepos, count: syncedRepos.length });
-  }
 
-  if (!fallbackPat) {
-    return errorResponse("Configure GitHub App credentials or GITHUB_REPO_TOKEN in Supabase Secrets.", 503);
-  }
+    const reposPayload = await ghResp.json();
+    const rows = (Array.isArray(reposPayload) ? reposPayload : []).map((repo: Record<string, unknown>) => {
+      const ownerObj = (repo.owner ?? {}) as Record<string, unknown>;
+      return {
+        user_id: userData.user!.id,
+        workspace_profile_id: profile.id,
+        github_connection_id: ghConn.id,
+        installation_id: null,
+        github_repo_id: repo.id,
+        owner: String(ownerObj.login ?? ghConn.github_account_login),
+        name: String(repo.name),
+        default_branch: String(repo.default_branch ?? "main"),
+        framework: detectFramework(String(repo.name ?? ""), (repo.language as string | null) ?? null),
+        is_private: Boolean(repo.private ?? true),
+        last_synced_at: new Date().toISOString(),
+      };
+    });
 
-  const ghResp = await fetch("https://api.github.com/user/repos?per_page=100&sort=updated", {
-    headers: {
-      Authorization: `Bearer ${fallbackPat}`,
-      Accept: "application/vnd.github+json",
-      "User-Agent": "AgentHub-GitHub-Sync",
-    },
-  });
-
-  if (!ghResp.ok) {
-    const text = await ghResp.text();
-    return errorResponse(`GitHub API error (${ghResp.status}): ${text}`, 502);
-  }
-
-  const reposPayload = await ghResp.json();
-  const rows = (Array.isArray(reposPayload) ? reposPayload : []).map((repo: Record<string, unknown>) => {
-    const ownerObj = (repo.owner ?? {}) as Record<string, unknown>;
-    return {
-      user_id: userData.user!.id,
-      installation_id: null,
-      github_repo_id: repo.id,
-      owner: String(ownerObj.login ?? "owner"),
-      name: String(repo.name),
-      default_branch: String(repo.default_branch ?? "main"),
-      framework: detectFramework(String(repo.name ?? ""), (repo.language as string | null) ?? null),
-      is_private: Boolean(repo.private ?? true),
-      last_synced_at: new Date().toISOString(),
-    };
-  });
-
-  if (rows.length > 0) {
-    const { data: upserted, error: upsertError } = await supabase
-      .from("repositories")
-      .upsert(rows, { onConflict: "user_id,github_repo_id" })
-      .select();
-
-    if (upsertError) {
-      return errorResponse(upsertError.message, 400);
+    if (rows.length > 0) {
+      const { data: upserted, error: upsertError } = await supabaseAdmin
+        .from("repositories")
+        .upsert(rows, { onConflict: "workspace_profile_id,github_repo_id" })
+        .select();
+      if (upsertError) return errorResponse(upsertError.message, 400);
+      return jsonResponse({ repositories: upserted ?? [], count: (upserted ?? []).length });
     }
-    syncedRepos.push(...(upserted ?? []));
+    return jsonResponse({ repositories: [], count: 0 });
   }
 
-  return jsonResponse({ repositories: syncedRepos, count: syncedRepos.length });
+  return errorResponse("workspace_profile_id is required to sync repositories into an isolated workspace.", 400);
 });

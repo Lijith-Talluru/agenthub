@@ -7,6 +7,10 @@ struct NewTaskSubmission: Sendable {
     let prompt: String
     let baseBranch: String
     let autoFallbackEnabled: Bool
+    let workspaceProfileID: UUID?
+    let antigravityAccountID: UUID?
+    let githubConnectionID: UUID?
+    let executionTarget: WorkerExecutionTarget
 
     init(
         repository: RepositoryProject,
@@ -14,7 +18,11 @@ struct NewTaskSubmission: Sendable {
         selectedModel: String,
         prompt: String,
         baseBranch: String,
-        autoFallbackEnabled: Bool = false
+        autoFallbackEnabled: Bool = false,
+        workspaceProfileID: UUID? = nil,
+        antigravityAccountID: UUID? = nil,
+        githubConnectionID: UUID? = nil,
+        executionTarget: WorkerExecutionTarget = .githubActions
     ) {
         self.repository = repository
         self.providerKind = providerKind
@@ -22,6 +30,10 @@ struct NewTaskSubmission: Sendable {
         self.prompt = prompt
         self.baseBranch = baseBranch
         self.autoFallbackEnabled = autoFallbackEnabled
+        self.workspaceProfileID = workspaceProfileID
+        self.antigravityAccountID = antigravityAccountID
+        self.githubConnectionID = githubConnectionID
+        self.executionTarget = executionTarget
     }
 }
 

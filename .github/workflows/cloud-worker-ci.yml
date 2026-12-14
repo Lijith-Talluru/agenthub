@@ -22,3 +22,6 @@ jobs:
       - name: Run cloud-worker test suite
         working-directory: cloud-worker
         run: npm test
+      - name: Build container worker image
+        working-directory: cloud-worker
+        run: docker build -t agenthub-worker:ci .

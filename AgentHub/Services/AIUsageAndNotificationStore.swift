@@ -18,29 +18,12 @@ final class AIUsageStore {
         self.geminiUsage = AIProviderUsage(
             providerKind: .gemini,
             providerDisplayName: "Gemini",
-            apiTokensUsed: 720_000,
-            apiTokensLimit: 1_000_000,
-            apiRequestsUsed: 418,
-            apiRequestsLimit: 1_500,
-            subscriptionUsagePercent: nil,
-            rateLimitStatus: "60 RPM · Normal",
-            resetTime: now.addingTimeInterval(5 * 3600 + 1800),
-            estimatedCostUSD: 14.40,
-            actualBilledCostUSD: 13.85,
-            healthState: .healthy,
-            historicalDailyTokens: [82_000, 105_000, 94_000, 132_000, 118_000, 98_000, 91_000],
-            updatedAt: now
-        )
-
-        self.antigravityUsage = AIProviderUsage(
-            providerKind: .antigravitySDK,
-            providerDisplayName: "Antigravity",
             apiTokensUsed: nil,
             apiTokensLimit: nil,
-            apiRequestsUsed: 64,
+            apiRequestsUsed: nil,
             apiRequestsLimit: nil,
             subscriptionUsagePercent: nil,
-            rateLimitStatus: "Quota telemetry unavailable (SDK runtime)",
+            rateLimitStatus: "Usage unavailable",
             resetTime: nil,
             estimatedCostUSD: nil,
             actualBilledCostUSD: nil,
@@ -49,41 +32,72 @@ final class AIUsageStore {
             updatedAt: now
         )
 
-        self.providerStatuses = [
-            AIProviderStatus(
-                providerKind: .gemini,
-                isConfigured: true,
-                isAvailable: true,
-                isRateLimited: false,
-                statusMessage: "Healthy · 72% token quota used",
-                lastCheckedAt: now
-            ),
-            AIProviderStatus(
-                providerKind: .antigravitySDK,
-                isConfigured: true,
-                isAvailable: true,
-                isRateLimited: false,
-                statusMessage: "Container SDK ready · Usage unavailable",
-                lastCheckedAt: now
-            ),
-            AIProviderStatus(
-                providerKind: .futureManagedAntigravity,
-                isConfigured: false,
-                isAvailable: false,
-                isRateLimited: false,
-                statusMessage: "Reserved adapter · Not enabled",
-                lastCheckedAt: now
-            )
-        ]
+        self.antigravityUsage = AIProviderUsage(
+            providerKind: .antigravitySDK,
+            providerDisplayName: "Antigravity",
+            apiTokensUsed: nil,
+            apiTokensLimit: nil,
+            apiRequestsUsed: nil,
+            apiRequestsLimit: nil,
+            subscriptionUsagePercent: nil,
+            rateLimitStatus: "Usage unavailable",
+            resetTime: nil,
+            estimatedCostUSD: nil,
+            actualBilledCostUSD: nil,
+            healthState: .unavailable,
+            historicalDailyTokens: [],
+            updatedAt: now
+        )
+
+        self.providerStatuses = []
 
         self.budget = BudgetSummary(
             monthlyLimitUSD: 25.00,
-            estimatedSpendUSD: 14.40,
-            actualBilledSpendUSD: 13.85,
+            estimatedSpendUSD: 0.0,
+            actualBilledSpendUSD: nil,
             warningThresholds: [50, 80, 90, 100],
             stopNewTasksWhenReached: true,
             autoFallbackEnabled: false
         )
+    }
+
+    func resetToUnavailable() {
+        let now = Date()
+        geminiUsage = AIProviderUsage(
+            providerKind: .gemini,
+            providerDisplayName: "Gemini",
+            apiTokensUsed: nil,
+            apiTokensLimit: nil,
+            apiRequestsUsed: nil,
+            apiRequestsLimit: nil,
+            subscriptionUsagePercent: nil,
+            rateLimitStatus: "Usage unavailable",
+            resetTime: nil,
+            estimatedCostUSD: nil,
+            actualBilledCostUSD: nil,
+            healthState: .unavailable,
+            historicalDailyTokens: [],
+            updatedAt: now
+        )
+        antigravityUsage = AIProviderUsage(
+            providerKind: .antigravitySDK,
+            providerDisplayName: "Antigravity",
+            apiTokensUsed: nil,
+            apiTokensLimit: nil,
+            apiRequestsUsed: nil,
+            apiRequestsLimit: nil,
+            subscriptionUsagePercent: nil,
+            rateLimitStatus: "Usage unavailable",
+            resetTime: nil,
+            estimatedCostUSD: nil,
+            actualBilledCostUSD: nil,
+            healthState: .unavailable,
+            historicalDailyTokens: [],
+            updatedAt: now
+        )
+        providerStatuses = []
+        budget.estimatedSpendUSD = 0.0
+        budget.actualBilledSpendUSD = nil
     }
 
     var allUsages: [AIProviderUsage] {
@@ -94,7 +108,7 @@ final class AIUsageStore {
         !(budget.stopNewTasksWhenReached && budget.isBudgetReached)
     }
 
-    func refreshFromSupabase(client: SupabaseHTTPClient) async {
+    func refreshFromSupabase(client: SupabaseHTTPClient, profileID: UUID? = nil) async {
         guard client.isConfigured, client.currentSession != nil else { return }
 
         struct UsageRecordDTO: Decodable {
@@ -107,12 +121,17 @@ final class AIUsageStore {
             let created_at: Date
         }
 
+        var items = [
+            URLQueryItem(name: "order", value: "created_at.desc"),
+            URLQueryItem(name: "limit", value: "200")
+        ]
+        if let profileID {
+            items.append(URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"))
+        }
+
         guard let rows: [UsageRecordDTO] = try? await client.restGet(
             "ai_usage_records",
-            queryItems: [
-                URLQueryItem(name: "order", value: "created_at.desc"),
-                URLQueryItem(name: "limit", value: "200")
-            ]
+            queryItems: items
         ) else {
             return
         }
@@ -194,6 +213,7 @@ final class AIUsageStore {
         return (requested, "No configured fallback provider is currently available.")
     }
 
+#if DEBUG
     func simulateGeminiQuotaExhaustion() {
         let now = Date()
         geminiUsage = AIProviderUsage(
@@ -212,15 +232,28 @@ final class AIUsageStore {
             historicalDailyTokens: [120_000, 140_000, 130_000, 155_000, 160_000, 145_000, 150_000],
             updatedAt: now
         )
+        let exhaustedGemini = AIProviderStatus(
+            providerKind: .gemini,
+            isConfigured: true,
+            isAvailable: false,
+            isRateLimited: true,
+            statusMessage: "Quota Exhausted (100%)",
+            lastCheckedAt: now
+        )
         if let idx = providerStatuses.firstIndex(where: { $0.providerKind == .gemini }) {
-            providerStatuses[idx] = AIProviderStatus(
-                providerKind: .gemini,
+            providerStatuses[idx] = exhaustedGemini
+        } else {
+            providerStatuses.append(exhaustedGemini)
+        }
+        if !providerStatuses.contains(where: { $0.providerKind == .antigravitySDK }) {
+            providerStatuses.append(AIProviderStatus(
+                providerKind: .antigravitySDK,
                 isConfigured: true,
-                isAvailable: false,
-                isRateLimited: true,
-                statusMessage: "Quota Exhausted (100%)",
+                isAvailable: true,
+                isRateLimited: false,
+                statusMessage: "Connected",
                 lastCheckedAt: now
-            )
+            ))
         }
     }
 
@@ -253,6 +286,7 @@ final class AIUsageStore {
             )
         }
     }
+#endif
 
     private func rebuildMockAntigravityUsage() {
         let now = Date()
@@ -286,92 +320,56 @@ final class NotificationCenterStore {
     var hasRequestedPermissionOnce: Bool = false
 
     init() {
-        let now = Date()
-        let reviewTaskID = UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!
-        let completedTaskID = UUID(uuidString: "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC")!
-        let codingTaskID = UUID(uuidString: "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB")!
-        let failedTaskID = UUID(uuidString: "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD")!
+        self.events = []
+    }
 
-        self.events = [
-            NotificationEvent(
-                id: UUID(),
-                category: .taskApproval,
-                title: "Your login page redesign is ready!",
-                subtitle: "SwaplyOne · Login page redesigned",
-                body: "12/12 tests passed · HTTPS Preview ready for review.",
-                projectName: "swaply-team/SwaplyOne",
-                taskID: reviewTaskID,
-                providerKind: .gemini,
-                metadataBadge: "Preview Ready",
-                timestamp: now.addingTimeInterval(-120),
-                isRead: false
-            ),
-            NotificationEvent(
-                id: UUID(),
-                category: .agentNeedsInput,
-                title: "Should the analytics chart default to 30 days?",
-                subtitle: "acme-web/analytics-vite · API integration",
-                body: "AntigravitySDKProvider paused for your design preference.",
-                projectName: "acme-web/analytics-vite",
-                taskID: codingTaskID,
-                providerKind: .antigravitySDK,
-                metadataBadge: "Input Needed",
-                timestamp: now.addingTimeInterval(-260),
-                isRead: false
-            ),
-            NotificationEvent(
-                id: UUID(),
-                category: .agentCompleted,
-                title: "PR #42 opened for mobile-landing-react",
-                subtitle: "kairo-labs/mobile-landing-react · 9/9 tests passed",
-                body: "Branch agenthub/hero-waitlist-e5f6 pushed. Merge awaits explicit approval.",
-                projectName: "kairo-labs/mobile-landing-react",
-                taskID: completedTaskID,
-                providerKind: .gemini,
-                metadataBadge: "PR #42",
-                timestamp: now.addingTimeInterval(-720),
-                isRead: true
-            ),
-            NotificationEvent(
-                id: UUID(),
-                category: .agentFailed,
-                title: "Checkout SDK strict type upgrade failed",
-                subtitle: "swaply-team/SwaplyOne · Stage: Preparing Preview",
-                body: "TS2345 in src/lib/checkoutClient.ts:42 (2 tests failed).",
-                projectName: "swaply-team/SwaplyOne",
-                taskID: failedTaskID,
-                providerKind: .antigravitySDK,
-                metadataBadge: "Build Error",
-                timestamp: now.addingTimeInterval(-6400),
-                isRead: true
-            ),
-            NotificationEvent(
-                id: UUID(),
-                category: .aiUsageWarning,
-                title: "Gemini reached 72% of token quota",
-                subtitle: "280,000 tokens remaining · Resets in 5h 30m",
-                body: "Approaching your 80% warning threshold.",
-                projectName: nil,
-                taskID: nil,
-                providerKind: .gemini,
-                metadataBadge: "72% Quota",
-                timestamp: now.addingTimeInterval(-1800),
-                isRead: false
-            ),
-            NotificationEvent(
-                id: UUID(),
-                category: .budgetWarning,
-                title: "Estimated monthly AI spend at $14.40 / $25.00",
-                subtitle: "58% of configured monthly budget",
-                body: "Estimated spend is tracked separately from actual billed invoices.",
-                projectName: nil,
-                taskID: nil,
-                providerKind: nil,
-                metadataBadge: "58% Budget",
-                timestamp: now.addingTimeInterval(-3600),
-                isRead: true
-            )
+    func clearEvents() {
+        events = []
+    }
+
+    func refreshFromSupabase(client: SupabaseHTTPClient, profileID: UUID?) async {
+        guard client.isConfigured, client.currentSession != nil else {
+            events = []
+            return
+        }
+        struct NotificationRowDTO: Decodable {
+            let id: UUID
+            let category: String
+            let title: String
+            let subtitle: String
+            let body: String
+            let project_name: String?
+            let task_id: UUID?
+            let provider_kind: String?
+            let metadata_badge: String?
+            let is_read: Bool
+            let created_at: Date
+        }
+        var items = [
+            URLQueryItem(name: "order", value: "created_at.desc"),
+            URLQueryItem(name: "limit", value: "100")
         ]
+        if let profileID {
+            items.append(URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"))
+        }
+        guard let rows: [NotificationRowDTO] = try? await client.restGet("notifications", queryItems: items) else {
+            return
+        }
+        events = rows.map { row in
+            NotificationEvent(
+                id: row.id,
+                category: AgentHubNotificationCategory(rawValue: row.category) ?? .agentProgress,
+                title: row.title,
+                subtitle: row.subtitle,
+                body: row.body,
+                projectName: row.project_name,
+                taskID: row.task_id,
+                providerKind: row.provider_kind.flatMap(CodingProviderKind.init(rawValue:)),
+                metadataBadge: row.metadata_badge,
+                timestamp: row.created_at,
+                isRead: row.is_read
+            )
+        }
     }
 
     var unreadCount: Int {
