@@ -262,35 +262,42 @@ final class AppEnvironment {
     }
 
     init(
-        mockTaskService: MockTaskService = MockTaskService(),
-        mockRepositoryService: MockRepositoryService = MockRepositoryService(),
-        providerRegistry: CodingProviderRegistryProtocol = MockCodingProviderRegistry(),
+        mockTaskService: MockTaskService? = nil,
+        mockRepositoryService: MockRepositoryService? = nil,
+        providerRegistry: CodingProviderRegistryProtocol? = nil,
         settings: BackendReadinessSettings = .default,
-        supabaseClient: SupabaseHTTPClient = SupabaseHTTPClient(),
-        aiUsageStore: AIUsageStore = AIUsageStore(),
-        notificationStore: NotificationCenterStore = NotificationCenterStore()
+        supabaseClient: SupabaseHTTPClient? = nil,
+        aiUsageStore: AIUsageStore? = nil,
+        notificationStore: NotificationCenterStore? = nil
     ) {
-        self.mockTaskService = mockTaskService
-        self.mockRepositoryService = mockRepositoryService
-        self.providerRegistry = providerRegistry
+        let resolvedMockTaskService = mockTaskService ?? MockTaskService()
+        let resolvedMockRepositoryService = mockRepositoryService ?? MockRepositoryService()
+        let resolvedProviderRegistry = providerRegistry ?? MockCodingProviderRegistry()
+        let resolvedSupabaseClient = supabaseClient ?? SupabaseHTTPClient()
+        let resolvedAIUsageStore = aiUsageStore ?? AIUsageStore()
+        let resolvedNotificationStore = notificationStore ?? NotificationCenterStore()
+
+        self.mockTaskService = resolvedMockTaskService
+        self.mockRepositoryService = resolvedMockRepositoryService
+        self.providerRegistry = resolvedProviderRegistry
         self.settings = settings
-        self.supabaseClient = supabaseClient
-        self.aiUsageStore = aiUsageStore
-        self.notificationStore = notificationStore
+        self.supabaseClient = resolvedSupabaseClient
+        self.aiUsageStore = resolvedAIUsageStore
+        self.notificationStore = resolvedNotificationStore
         self.notificationManager = AgentHubNotificationManager()
         self.supabaseClient.projectURLString = settings.supabaseProjectURL
         self.supabaseClient.publishableKey = settings.supabaseAnonKeyPlaceholder
 
-        let liveTasks = SupabaseTaskService(client: supabaseClient)
-        let liveRepos = SupabaseRepositoryService(client: supabaseClient)
-        let livePreviews = SupabasePreviewService(client: supabaseClient)
-        let liveExplorer = SupabaseProjectExplorerService(client: supabaseClient)
+        let liveTasks = SupabaseTaskService(client: resolvedSupabaseClient)
+        let liveRepos = SupabaseRepositoryService(client: resolvedSupabaseClient)
+        let livePreviews = SupabasePreviewService(client: resolvedSupabaseClient)
+        let liveExplorer = SupabaseProjectExplorerService(client: resolvedSupabaseClient)
 
         var liveCheck: () -> Bool = { false }
-        let store = TaskStore(mockService: mockTaskService, liveService: liveTasks, isLiveProvider: { liveCheck() })
-        let repoStore = RepositoryStore(mockService: mockRepositoryService, liveService: liveRepos, isLiveProvider: { liveCheck() })
+        let store = TaskStore(mockService: resolvedMockTaskService, liveService: liveTasks, isLiveProvider: { liveCheck() })
+        let repoStore = RepositoryStore(mockService: resolvedMockRepositoryService, liveService: liveRepos, isLiveProvider: { liveCheck() })
         let prevStore = PreviewStore(
-            mockService: MockPreviewService(taskService: mockTaskService),
+            mockService: MockPreviewService(taskService: resolvedMockTaskService),
             liveService: livePreviews,
             isLiveProvider: { liveCheck() }
         )
