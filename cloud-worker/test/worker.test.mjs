@@ -25,9 +25,14 @@ import { publishPreviewBuild } from "../src/preview-publisher.mjs";
 import { cleanupExpiredPreviews } from "../src/preview-cleanup.mjs";
 
 test("security helpers redact secrets, sign HMAC, validate preview URLs, and block path traversal", () => {
-  const redacted = redactSecrets("Token ghp_secret1234567890 and key AIzaSyAbCdEfGhIjKlMnOpQrStUvWx", ["my-secret-value"]);
+  const redacted = redactSecrets(
+    "Token ghp_secret1234567890, key AIzaSyAbCdEfGhIjKlMnOpQrStUvWx, vercel vcp_exampleToken1234567890, vertex AQ.TestSecretExample1234567890",
+    ["my-secret-value"],
+  );
   assert.equal(redacted.includes("ghp_secret1234567890"), false);
   assert.equal(redacted.includes("AIzaSyAbCdEfGhIjKlMnOpQrStUvWx"), false);
+  assert.equal(redacted.includes("vcp_exampleToken1234567890"), false);
+  assert.equal(redacted.includes("AQ.TestSecretExample1234567890"), false);
 
   const sig = signCallbackPayload("supersecret", '{"ok":true}');
   assert.match(sig, /^sha256=[0-9a-f]{64}$/);

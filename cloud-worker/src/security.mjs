@@ -5,6 +5,8 @@ const SECRET_PATTERNS = [
   /ghp_[A-Za-z0-9]{10,}/g,
   /ghs_[A-Za-z0-9]{10,}/g,
   /github_pat_[A-Za-z0-9_]{15,}/g,
+  /vcp_[A-Za-z0-9_]{12,}/g,
+  /AQ\.[A-Za-z0-9._\-]{16,}/g,
   /AIza[0-9A-Za-z\-_]{20,}/g,
   /sk-[A-Za-z0-9\-_]{12,}/g,
   /x-access-token:[^@\s]+@/gi,
