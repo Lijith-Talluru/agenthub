@@ -6,6 +6,23 @@ struct NewTaskSubmission: Sendable {
     let selectedModel: String
     let prompt: String
     let baseBranch: String
+    let autoFallbackEnabled: Bool
+
+    init(
+        repository: RepositoryProject,
+        providerKind: CodingProviderKind,
+        selectedModel: String,
+        prompt: String,
+        baseBranch: String,
+        autoFallbackEnabled: Bool = false
+    ) {
+        self.repository = repository
+        self.providerKind = providerKind
+        self.selectedModel = selectedModel
+        self.prompt = prompt
+        self.baseBranch = baseBranch
+        self.autoFallbackEnabled = autoFallbackEnabled
+    }
 }
 
 /// Contract for task lifecycle, conversation persistence, logs, revisions, and GitHub approval.
@@ -29,6 +46,7 @@ protocol TaskServiceProtocol: AnyObject {
 protocol RepositoryServiceProtocol: AnyObject {
     func fetchRepositories() async throws -> [RepositoryProject]
     func refreshRepositories() async throws -> [RepositoryProject]
+    func updateDefaultProvider(repositoryID: UUID, provider: CodingProviderKind) async throws -> RepositoryProject
 }
 
 /// Contract for inspecting available coding providers (`GeminiProvider`, `AntigravitySDKProvider`, `FutureManagedAntigravityProvider`).

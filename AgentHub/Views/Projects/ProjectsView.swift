@@ -84,7 +84,7 @@ struct ProjectsView: View {
 
 struct ProjectDetailView: View {
     let environment: AppEnvironment
-    let repository: RepositoryProject
+    @State var repository: RepositoryProject
 
     private var tasks: [AgentTask] {
         environment.taskService.tasks
@@ -118,6 +118,32 @@ struct ProjectDetailView: View {
                         }
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
+
+                        HStack {
+                            Text("Default Engine")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer()
+                            Picker("Default Engine", selection: Binding(
+                                get: { repository.defaultProvider },
+                                set: { newProvider in
+                                    repository.defaultProvider = newProvider
+                                    Task {
+                                        if let updated = try? await environment.repositoryService.updateDefaultProvider(
+                                            repositoryID: repository.id,
+                                            provider: newProvider
+                                        ) {
+                                            repository = updated
+                                        }
+                                    }
+                                }
+                            )) {
+                                Text("Antigravity (Primary)").tag(CodingProviderKind.antigravitySDK)
+                                Text("Gemini (Secondary)").tag(CodingProviderKind.gemini)
+                            }
+                            .pickerStyle(.menu)
+                        }
+                        .padding(.top, 2)
 
                         Button {
                             environment.startNewTask(for: repository)

@@ -117,25 +117,31 @@ struct NewTaskView: View {
 
     private var chooseAgentSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Choose Agent")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(AppTheme.textPrimary)
+            HStack {
+                Text("Choose Agent")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Text(viewModel.selectedProvider == .antigravitySDK ? "Primary Engine" : "Secondary Engine")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(viewModel.selectedProvider == .antigravitySDK ? AppTheme.mutedVermilion : AppTheme.textSecondary)
+            }
 
             HStack(spacing: 12) {
                 agentChoiceCard(
-                    kind: .gemini,
-                    title: "Gemini",
-                    subtitle: "Fast & powerful"
+                    kind: .antigravitySDK,
+                    title: "Antigravity",
+                    subtitle: "Primary agent"
                 ) {
-                    GeminiBrandMark(size: 26)
+                    AntigravityBrandMark(size: 26)
                 }
 
                 agentChoiceCard(
-                    kind: .antigravitySDK,
-                    title: "Antigravity",
-                    subtitle: "Advanced coding"
+                    kind: .gemini,
+                    title: "Gemini",
+                    subtitle: "Secondary API"
                 ) {
-                    AntigravityBrandMark(size: 26)
+                    GeminiBrandMark(size: 26)
                 }
             }
         }
@@ -220,7 +226,17 @@ struct NewTaskView: View {
                             .foregroundStyle(AppTheme.textPrimary)
                     }
 
-                    Text("Provider abstraction: \(viewModel.selectedProvider.providerClassName). FutureManagedAntigravityProvider remains separate until managed remote APIs launch.")
+                    HStack {
+                        Text("Auto-Fallback to Gemini")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        Text(environment.aiUsageStore.budget.autoFallbackEnabled ? "Enabled" : "Disabled (Manual Only)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(AppTheme.textPrimary)
+                    }
+
+                    Text("Provider abstraction: \(viewModel.selectedProvider.providerClassName). Antigravity is the primary cloud agent; Gemini serves as secondary engine.")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textMuted)
                 }

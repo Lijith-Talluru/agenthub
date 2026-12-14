@@ -5,8 +5,10 @@ DerivedData/
 xcuserdata/
 *.moved-aside
 
-# Node / Cloud Worker / Supabase
+# Node / Cloud Worker / Supabase / Python
 node_modules/
+__pycache__/
+*.pyc
 .env
 .env.*
 !.env.example

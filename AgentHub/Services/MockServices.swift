@@ -358,6 +358,14 @@ final class MockRepositoryService: RepositoryServiceProtocol {
         try? await Task.sleep(for: .milliseconds(450))
         return repositories
     }
+
+    func updateDefaultProvider(repositoryID: UUID, provider: CodingProviderKind) async throws -> RepositoryProject {
+        guard let idx = repositories.firstIndex(where: { $0.id == repositoryID }) else {
+            throw MockServiceError.taskNotFound
+        }
+        repositories[idx].defaultProvider = provider
+        return repositories[idx]
+    }
 }
 
 @MainActor

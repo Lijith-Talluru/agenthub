@@ -81,8 +81,8 @@ export async function executeWorkerTask({
     let accessToken = null;
     if (installation?.github_installation_id) {
       accessToken = await mintTokenFn({ installationId: installation.github_installation_id });
-    } else if (process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN) {
-      accessToken = process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN;
+    } else if (process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN || process.env.AGENTHUB_TOKEN) {
+      accessToken = process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN || process.env.AGENTHUB_TOKEN;
     }
     if (accessToken) secretRedactionList.push(accessToken);
 
@@ -188,52 +188,124 @@ export async function executeWorkerTask({
       detectFrameworkAndCommands(workspaceDir),
     ]);
 
-    // 5. Execute selected AI coding provider
+    // 5. Execute primary/selected AI coding provider (default: AntigravitySDKProvider)
+    let activeProviderKind = task.provider_kind || "AntigravitySDKProvider";
+    let activeModel = task.selected_model || (activeProviderKind === "AntigravitySDKProvider" ? "antigravity-agent-sdk-v1" : "gemini-2.5-pro");
+    let fallbackFromProvider = null;
+    let fallbackNotice = null;
+
     await supabaseClient.emitCallback(
       {
         task_id: taskId,
         status: "CODING",
         progress: 0.42,
-        logs: [{ stage: "CODING", severity: "STEP", message: `Running ${task.provider_kind} (${task.selected_model})` }],
+        logs: [{ stage: "CODING", severity: "STEP", message: `Running ${activeProviderKind} (${activeModel})` }],
       },
       secretRedactionList,
     );
 
-    const provider = providerFactory(task.provider_kind);
-    const providerResult = await provider.execute({
-      workspaceDir,
-      model: task.selected_model,
-      instructionsText,
-      messages,
-      repoFiles,
-      frameworkInfo,
-      onLog: async (severity, msg) => log("CODING", severity, msg),
-    });
+    let provider = providerFactory(activeProviderKind);
+    let providerResult;
+    try {
+      providerResult = await provider.execute({
+        workspaceDir,
+        model: activeModel,
+        instructionsText,
+        messages,
+        repoFiles,
+        frameworkInfo,
+        onLog: async (severity, msg) => log("CODING", severity, msg),
+      });
+    } catch (primaryError) {
+      // Explicit opt-in fallback ONLY: never silently switch from Antigravity to Gemini.
+      if (activeProviderKind === "AntigravitySDKProvider" && task.auto_fallback_enabled === true) {
+        fallbackFromProvider = activeProviderKind;
+        activeProviderKind = "GeminiProvider";
+        activeModel = "gemini-2.5-pro";
+        fallbackNotice = `Switched from AntigravitySDKProvider to secondary GeminiProvider (explicit auto-fallback enabled): ${primaryError.message}`;
+
+        await supabaseClient.emitCallback(
+          {
+            task_id: taskId,
+            provider_kind: activeProviderKind,
+            fallback_from_provider: fallbackFromProvider,
+            fallback_notice: fallbackNotice,
+            logs: [{ stage: "CODING", severity: "WARN", message: fallbackNotice }],
+          },
+          secretRedactionList,
+        );
+
+        provider = providerFactory(activeProviderKind);
+        providerResult = await provider.execute({
+          workspaceDir,
+          model: activeModel,
+          instructionsText,
+          messages,
+          repoFiles,
+          frameworkInfo,
+          onLog: async (severity, msg) => log("CODING", severity, msg),
+        });
+      } else {
+        throw primaryError;
+      }
+    }
 
     if (await abortIfCancelled()) return { status: "CANCELLED" };
 
-    // 6. Inspect & apply file edits safely inside workspace (diff against mergeBaseSha for full cumulative branch diff)
-    const applied = await applyEditsSafely(workspaceDir, providerResult.edits);
+    // 6. Inspect & apply any returned edits safely (SDK agents may also edit workspaceDir directly)
+    const applied = Array.isArray(providerResult.edits) && providerResult.edits.length > 0
+      ? await applyEditsSafely(workspaceDir, providerResult.edits)
+      : [];
     const summariesByPath = Object.fromEntries(applied.map((a) => [a.path, a.summary]));
     const diffBase = prep.mergeBaseSha ?? prep.baseSha;
-    const changedFiles = await workspaceOps.collectWorkingTreeChanges(workspaceDir, diffBase, summariesByPath);
+    let changedFiles = await workspaceOps.collectWorkingTreeChanges(workspaceDir, diffBase, summariesByPath);
 
-    // 7 & 8. Install dependencies + run lint, build, and automated tests
+    // 7 & 8. Install dependencies + run lint, build, and automated tests (with 1 auto-repair pass on failure)
     await supabaseClient.emitCallback(
       {
         task_id: taskId,
         status: "TESTING",
         progress: 0.62,
         changed_files: changedFiles,
+        usage_record: providerResult.usageRecord,
         logs: [{ stage: "TESTING", severity: "STEP", message: `Detected ${frameworkInfo.framework}. Running verification checks.` }],
       },
       secretRedactionList,
     );
 
-    const testSummary = await verifyFn(workspaceDir, frameworkInfo, {
+    let testSummary = await verifyFn(workspaceDir, frameworkInfo, {
       onLog: async (severity, msg) => log("TESTING", severity, msg),
       secrets: secretRedactionList,
     });
+
+    if ((!testSummary.build_passed || testSummary.failed_count > 0) && !(await supabaseClient.isCancellationRequested(taskId))) {
+      await log("TESTING", "WARN", "Verification failed; requesting automatic repair pass from active provider.");
+      const repairMessages = [
+        ...messages,
+        {
+          sender: "system",
+          author_label: "Verification Runner",
+          body: `Build/test failed with output:\n${testSummary.failureOutput ?? "Unknown error"}\nFix the failing files and keep existing architecture intact.`,
+        },
+      ];
+      const repairResult = await provider.execute({
+        workspaceDir,
+        model: activeModel,
+        instructionsText,
+        messages: repairMessages,
+        repoFiles: await listRepoFiles(workspaceDir),
+        frameworkInfo,
+        onLog: async (severity, msg) => log("CODING", severity, msg),
+      });
+      if (Array.isArray(repairResult.edits) && repairResult.edits.length > 0) {
+        await applyEditsSafely(workspaceDir, repairResult.edits);
+      }
+      changedFiles = await workspaceOps.collectWorkingTreeChanges(workspaceDir, diffBase, summariesByPath);
+      testSummary = await verifyFn(workspaceDir, frameworkInfo, {
+        onLog: async (severity, msg) => log("TESTING", severity, msg),
+        secrets: secretRedactionList,
+      });
+    }
 
     // 10a. Commit changes locally on feature branch (and push feature branch if token present for revision persistence)
     const commitRes = await workspaceOps.commitWorkingTree(
@@ -286,12 +358,14 @@ export async function executeWorkerTask({
       return { status: "FAILED", preview, testSummary };
     }
 
-    // 11. Move to REVIEW_REQUIRED (worker-callback automatically inserts the review prompt message)
     await supabaseClient.emitCallback(
       {
         task_id: taskId,
         status: "REVIEW_REQUIRED",
         progress: 0.80,
+        provider_kind: activeProviderKind,
+        fallback_from_provider: fallbackFromProvider,
+        changed_files: changedFiles,
         preview,
         logs: [{ stage: "REVIEW_REQUIRED", severity: "PASS", message: "Task ready for user review." }],
       },
@@ -300,6 +374,8 @@ export async function executeWorkerTask({
 
     return {
       status: "REVIEW_REQUIRED",
+      providerKind: activeProviderKind,
+      fallbackFromProvider,
       commitSha: commitRes.commitSha,
       changedFiles,
       testSummary,

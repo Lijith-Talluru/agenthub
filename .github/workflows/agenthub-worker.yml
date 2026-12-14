@@ -43,6 +43,14 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Setup Python for Google Antigravity SDK
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install official Google Antigravity Python SDK
+        run: python -m pip install --upgrade pip && pip install google-antigravity
+
       - name: Execute cloud coding task
         env:
           AGENTHUB_TASK_ID: ${{ inputs.task_id }}
@@ -50,18 +58,22 @@ jobs:
           AGENTHUB_PR_TITLE: ${{ inputs.pr_title }}
           AGENTHUB_PR_BODY: ${{ inputs.pr_body }}
           AGENTHUB_WORKSPACE_ROOT: /tmp/agenthub-workspaces
+          AGENTHUB_PYTHON_BIN: python
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           AGENTHUB_WORKER_CALLBACK_SECRET: ${{ secrets.AGENTHUB_WORKER_CALLBACK_SECRET }}
+          AGENTHUB_TOKEN: ${{ secrets.AGENTHUB_TOKEN }}
           GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
           GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
           GITHUB_REPO_TOKEN: ${{ secrets.GITHUB_REPO_TOKEN }}
           GITHUB_WORKER_DISPATCH_TOKEN: ${{ secrets.GITHUB_WORKER_DISPATCH_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_PROJECT_NAME: ${{ secrets.GEMINI_PROJECT_NAME }}
+          ANTIGRAVITY_API_KEY: ${{ secrets.ANTIGRAVITY_API_KEY }}
           ANTIGRAVITY_SDK_COMMAND: ${{ secrets.ANTIGRAVITY_SDK_COMMAND }}
           ANTIGRAVITY_SDK_ENDPOINT: ${{ secrets.ANTIGRAVITY_SDK_ENDPOINT }}
           ANTIGRAVITY_SDK_API_KEY: ${{ secrets.ANTIGRAVITY_SDK_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_PROJECT_NAME: ${{ secrets.GEMINI_PROJECT_NAME }}
           AGENTHUB_PREVIEW_DEPLOY_WEBHOOK: ${{ secrets.AGENTHUB_PREVIEW_DEPLOY_WEBHOOK }}
           AGENTHUB_PREVIEW_DEPLOY_TOKEN: ${{ secrets.AGENTHUB_PREVIEW_DEPLOY_TOKEN }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}

@@ -54,7 +54,7 @@ struct BackendReadinessSettings: Codable, Equatable, Sendable {
     static let `default` = BackendReadinessSettings(
         supabaseProjectURL: "",
         supabaseAnonKeyPlaceholder: "",
-        defaultProvider: .gemini,
+        defaultProvider: .antigravitySDK,
         defaultTimeoutMinutes: 20,
         previewRetentionDays: 7,
         autoOpenPreviewOnReady: false,

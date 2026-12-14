@@ -11,6 +11,7 @@ struct SupabaseRepositoryRow: Codable, Sendable {
     let isPrivate: Bool
     let instructionsFile: String?
     let lastSyncedAt: Date
+    let defaultProvider: String?
 
     enum CodingKeys: String, CodingKey {
         case id, owner, name, framework
@@ -18,6 +19,7 @@ struct SupabaseRepositoryRow: Codable, Sendable {
         case isPrivate = "is_private"
         case instructionsFile = "instructions_file"
         case lastSyncedAt = "last_synced_at"
+        case defaultProvider = "default_provider"
     }
 
     func toDomain() -> RepositoryProject {
@@ -31,7 +33,8 @@ struct SupabaseRepositoryRow: Codable, Sendable {
             instructionsFile: instructionsFile,
             lastSyncedAt: lastSyncedAt,
             openTaskCount: 0,
-            latestPreviewURL: nil
+            latestPreviewURL: nil,
+            defaultProvider: defaultProvider.flatMap(CodingProviderKind.init(rawValue:)) ?? .antigravitySDK
         )
     }
 }
@@ -352,6 +355,19 @@ final class SupabaseRepositoryService: RepositoryServiceProtocol {
         let response: SyncResponse = try await client.invokeFunction("github-sync", body: EmptyBody())
         return response.repositories.map { $0.toDomain() }
     }
+
+    func updateDefaultProvider(repositoryID: UUID, provider: CodingProviderKind) async throws -> RepositoryProject {
+        struct PatchRepoBody: Encodable {
+            let default_provider: String
+        }
+        let rows: [SupabaseRepositoryRow] = try await client.restPatch(
+            "repositories",
+            queryItems: [URLQueryItem(name: "id", value: "eq.\(repositoryID.uuidString)")],
+            body: PatchRepoBody(default_provider: provider.rawValue)
+        )
+        guard let updated = rows.first else { throw SupabaseClientError.invalidResponse }
+        return updated.toDomain()
+    }
 }
 
 @MainActor
@@ -446,6 +462,7 @@ final class SupabaseTaskService: TaskServiceProtocol {
             let provider_kind: String
             let selected_model: String
             let status: String
+            let auto_fallback_enabled: Bool
         }
 
         struct InsertMessageBody: Encodable {
@@ -472,7 +489,8 @@ final class SupabaseTaskService: TaskServiceProtocol {
                 feature_branch: featureBranch,
                 provider_kind: submission.providerKind.rawValue,
                 selected_model: submission.selectedModel,
-                status: TaskStatus.queued.rawValue
+                status: TaskStatus.queued.rawValue,
+                auto_fallback_enabled: submission.autoFallbackEnabled
             )
         )
         guard let created = inserted.first else {

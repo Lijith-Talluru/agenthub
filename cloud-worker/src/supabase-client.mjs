@@ -3,8 +3,8 @@ import { isValidCloudPreviewUrl, redactSecrets, signCallbackPayload } from "./se
 export class SupabaseWorkerClient {
   constructor({
     supabaseUrl = process.env.SUPABASE_URL,
-    serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY,
-    callbackSecret = process.env.AGENTHUB_WORKER_CALLBACK_SECRET,
+    serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY,
+    callbackSecret = process.env.AGENTHUB_WORKER_CALLBACK_SECRET || process.env.AGENTHUB_TOKEN,
     fetchImpl = fetch,
   } = {}) {
     this.supabaseUrl = supabaseUrl;

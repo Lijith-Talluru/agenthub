@@ -200,4 +200,20 @@ final class AgentHubTests: XCTestCase {
         XCTAssertEqual(LiveActivityStage.from(taskStatus: .testing), .runningTests)
         XCTAssertEqual(LiveActivityStage.from(taskStatus: .reviewRequired), .waitingForApproval)
     }
+
+    func testAntigravityIsPrimaryDefaultEngineAcrossSettingsAndRepositories() async throws {
+        XCTAssertEqual(BackendReadinessSettings.default.defaultProvider, .antigravitySDK)
+
+        let env = AppEnvironment()
+        let repos = try await env.repositoryService.fetchRepositories()
+        XCTAssertEqual(repos.first?.defaultProvider, .antigravitySDK)
+
+        if let firstRepo = repos.first {
+            let updated = try await env.repositoryService.updateDefaultProvider(
+                repositoryID: firstRepo.id,
+                provider: .gemini
+            )
+            XCTAssertEqual(updated.defaultProvider, .gemini)
+        }
+    }
 }

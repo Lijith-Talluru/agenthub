@@ -130,6 +130,10 @@ final class RepositoryStore: RepositoryServiceProtocol {
     func refreshRepositories() async throws -> [RepositoryProject] {
         try await (isLiveProvider() ? liveService : mockService).refreshRepositories()
     }
+
+    func updateDefaultProvider(repositoryID: UUID, provider: CodingProviderKind) async throws -> RepositoryProject {
+        try await (isLiveProvider() ? liveService : mockService).updateDefaultProvider(repositoryID: repositoryID, provider: provider)
+    }
 }
 
 @MainActor

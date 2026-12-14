@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Validate Python runner syntax
+        run: python -m py_compile cloud-worker/src/providers/antigravity_sdk_runner.py
       - name: Run cloud-worker test suite
         working-directory: cloud-worker
         run: npm test

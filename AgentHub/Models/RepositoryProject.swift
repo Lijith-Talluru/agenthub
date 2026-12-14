@@ -44,6 +44,33 @@ struct RepositoryProject: Identifiable, Hashable, Codable, Sendable {
     let lastSyncedAt: Date
     let openTaskCount: Int
     let latestPreviewURL: URL?
+    var defaultProvider: CodingProviderKind
+
+    init(
+        id: UUID,
+        owner: String,
+        name: String,
+        defaultBranch: String,
+        framework: WebFrameworkKind,
+        isPrivate: Bool,
+        instructionsFile: String?,
+        lastSyncedAt: Date,
+        openTaskCount: Int,
+        latestPreviewURL: URL?,
+        defaultProvider: CodingProviderKind = .antigravitySDK
+    ) {
+        self.id = id
+        self.owner = owner
+        self.name = name
+        self.defaultBranch = defaultBranch
+        self.framework = framework
+        self.isPrivate = isPrivate
+        self.instructionsFile = instructionsFile
+        self.lastSyncedAt = lastSyncedAt
+        self.openTaskCount = openTaskCount
+        self.latestPreviewURL = latestPreviewURL
+        self.defaultProvider = defaultProvider
+    }
 
     var fullName: String { "\(owner)/\(name)" }
 }

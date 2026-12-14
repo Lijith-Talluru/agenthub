@@ -52,6 +52,8 @@ Deno.serve(async (req: Request) => {
   const updates: Record<string, unknown> = {};
   if (payload.status) updates.status = payload.status;
   if (typeof payload.progress === "number") updates.progress = payload.progress;
+  if (payload.provider_kind) updates.provider_kind = payload.provider_kind;
+  if (payload.fallback_from_provider) updates.fallback_from_provider = payload.fallback_from_provider;
   if (payload.commit_sha) updates.commit_sha = payload.commit_sha;
   if (typeof payload.pull_request_number === "number") updates.pull_request_number = payload.pull_request_number;
   if (payload.pull_request_url) updates.pull_request_url = payload.pull_request_url;
@@ -63,6 +65,32 @@ Deno.serve(async (req: Request) => {
       .update(updates)
       .eq("id", taskId);
     if (updateErr) return errorResponse(updateErr.message, 400);
+  }
+
+  if (payload.usage_record && typeof payload.usage_record === "object") {
+    const usage = payload.usage_record as Record<string, unknown>;
+    await supabase.from("ai_usage_records").insert({
+      user_id: task.user_id,
+      task_id: taskId,
+      provider_kind: String(usage.provider_kind ?? payload.provider_kind ?? task.provider_kind),
+      model: String(usage.model ?? task.selected_model),
+      tokens_used: typeof usage.tokens_used === "number" ? usage.tokens_used : null,
+      requests_count: typeof usage.requests_count === "number" ? usage.requests_count : 1,
+      estimated_cost_usd: typeof usage.estimated_cost_usd === "number" ? usage.estimated_cost_usd : null,
+      telemetry_available: Boolean(usage.telemetry_available ?? false),
+      notes: usage.notes ? String(usage.notes) : null,
+    });
+  }
+
+  if (payload.fallback_notice) {
+    await supabase.from("task_messages").insert({
+      task_id: taskId,
+      user_id: task.user_id,
+      sender: "system",
+      author_label: "Provider Fallback",
+      body: String(payload.fallback_notice),
+      revision_tag: Number(task.revision_count ?? 1),
+    });
   }
 
   if (Array.isArray(payload.logs) && payload.logs.length > 0) {
@@ -145,7 +173,7 @@ Deno.serve(async (req: Request) => {
       task_id: taskId,
       user_id: task.user_id,
       sender: "agent",
-      author_label: String(task.provider_kind),
+      author_label: String(payload.provider_kind ?? task.provider_kind),
       body: REVIEW_PROMPT_MESSAGE,
       revision_tag: Number(task.revision_count ?? 1),
       related_preview_url: previewUrlToAttach,

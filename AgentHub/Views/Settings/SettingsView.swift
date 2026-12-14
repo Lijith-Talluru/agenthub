@@ -298,8 +298,8 @@ private struct BackendReadinessDetailView: View {
 
             Section("Worker Defaults") {
                 Picker("Default Provider", selection: $viewModel.settings.defaultProvider) {
-                    Text("GeminiProvider").tag(CodingProviderKind.gemini)
-                    Text("AntigravitySDKProvider").tag(CodingProviderKind.antigravitySDK)
+                    Text("AntigravitySDKProvider (Primary)").tag(CodingProviderKind.antigravitySDK)
+                    Text("GeminiProvider (Secondary)").tag(CodingProviderKind.gemini)
                 }
                 Stepper("Timeout: \(viewModel.settings.defaultTimeoutMinutes) min", value: $viewModel.settings.defaultTimeoutMinutes, in: 5...60, step: 5)
                 Stepper("Preview Retention: \(viewModel.settings.previewRetentionDays) days", value: $viewModel.settings.previewRetentionDays, in: 1...30)

@@ -578,3 +578,153 @@ test("executeWorkerTask revision round uses mergeBaseSha for cumulative diff aga
     await fs.rm(sandbox, { recursive: true, force: true });
   }
 });
+
+test("AntigravitySDKProvider invokes official python SDK runner and never silently falls back unless opted in", async () => {
+  let capturedCommand = null;
+  let capturedArgs = null;
+
+  const sdkProvider = new AntigravitySDKProvider({
+    pythonExecutable: "python3",
+    pythonRunnerPath: "/app/antigravity_sdk_runner.py",
+    execImpl: async (cmd, args) => {
+      capturedCommand = cmd;
+      capturedArgs = args;
+      return {
+        stdout: JSON.stringify({
+          summary: "Edited workspace directly via Antigravity SDK",
+          edits: [],
+          execution_mode: "antigravity-python-sdk",
+        }),
+        stderr: "[Antigravity Tool] edit_file",
+      };
+    },
+  });
+
+  const logs = [];
+  const res = await sdkProvider.execute({
+    workspaceDir: os.tmpdir(),
+    model: "antigravity-agent-sdk-v1",
+    instructionsText: "Keep it clean",
+    messages: [{ sender: "user", author_label: "You", body: "Fix button" }],
+    repoFiles: ["package.json"],
+    frameworkInfo: { framework: "Next.js" },
+    onLog: async (sev, msg) => logs.push({ sev, msg }),
+  });
+
+  assert.equal(capturedCommand, "python3");
+  assert.equal(capturedArgs[0], "/app/antigravity_sdk_runner.py");
+  assert.equal(res.usageRecord.provider_kind, "AntigravitySDKProvider");
+  assert.equal(res.usageRecord.telemetry_available, false);
+  assert.equal(logs.some((l) => l.msg.includes("[Antigravity Tool] edit_file")), true);
+});
+
+test("executeWorkerTask enforces explicit-only fallback and retries verification failures once", async () => {
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-fb-"));
+  const workspaceRoot = path.join(sandbox, "workspaces");
+
+  try {
+    const callbacks = [];
+    let autoFallback = false;
+    let verifyAttempt = 0;
+
+    const makeSupabase = () => ({
+      async fetchTaskBundle(id) {
+        return {
+          task: {
+            id,
+            title: "Antigravity Primary Task",
+            repository_name: "swaply-team/SwaplyOne",
+            base_branch: "main",
+            feature_branch: "agenthub/primary-ag",
+            provider_kind: "AntigravitySDKProvider",
+            selected_model: "antigravity-agent-sdk-v1",
+            revision_count: 1,
+            auto_fallback_enabled: autoFallback,
+          },
+          repository: { owner: "swaply-team", name: "SwaplyOne", clone_url: "https://github.com/swaply-team/SwaplyOne.git" },
+          installation: null,
+          messages: [{ sender: "user", author_label: "You", body: "Add footer" }],
+        };
+      },
+      async isCancellationRequested() { return false; },
+      async emitCallback(payload) { callbacks.push(payload); return { ok: true }; },
+    });
+
+    const workspaceOps = {
+      async prepareIsolatedWorkspace({ workspaceRoot: root, taskId }) {
+        const dir = path.join(root, taskId);
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, "package.json"), JSON.stringify({ dependencies: { vite: "5.0.0" } }), "utf8");
+        return { workspaceDir: dir, baseSha: "b1", mergeBaseSha: "b1", checkedOutExisting: false };
+      },
+      async collectWorkingTreeChanges() {
+        return [{ path: "src/Footer.tsx", kind: "Added", additions: 10, deletions: 0, summary: "Added footer", diff_lines: [] }];
+      },
+      async commitWorkingTree() { return { committed: true, commitSha: "c123456" }; },
+      async pushFeatureBranch() { return { pushed: true, commitSha: "c123456" }; },
+    };
+
+    // 1. With auto_fallback_enabled = false, failure in Antigravity MUST NOT switch to Gemini
+    await assert.rejects(
+      () => executeWorkerTask({
+        taskId: "t-no-fb",
+        workspaceRoot,
+        supabaseClient: makeSupabase(),
+        workspaceOps,
+        providerFactory: (kind) => ({
+          async execute() {
+            assert.equal(kind, "AntigravitySDKProvider");
+            throw new Error("Antigravity quota exhausted");
+          },
+        }),
+      }),
+      /Antigravity quota exhausted/,
+    );
+
+    // 2. With auto_fallback_enabled = true, explicitly falls back to Gemini and repairs failing test
+    autoFallback = true;
+    callbacks.length = 0;
+    const res = await executeWorkerTask({
+      taskId: "t-with-fb",
+      workspaceRoot,
+      supabaseClient: makeSupabase(),
+      workspaceOps,
+      providerFactory: (kind) => ({
+        async execute() {
+          if (kind === "AntigravitySDKProvider") {
+            throw new Error("Antigravity quota exhausted");
+          }
+          return {
+            summary: "Fallback Gemini executed",
+            edits: [],
+            usageRecord: { provider_kind: "GeminiProvider", model: "gemini-2.5-pro", tokens_used: 500, requests_count: 1, telemetry_available: true },
+          };
+        },
+      }),
+      verifyFn: async () => {
+        verifyAttempt += 1;
+        if (verifyAttempt === 1) {
+          return { total_count: 1, passed_count: 0, failed_count: 1, lint_passed: true, build_passed: false, command: "npm test", duration_seconds: 0.2, cases: [], failureOutput: "Missing export" };
+        }
+        return { total_count: 1, passed_count: 1, failed_count: 0, lint_passed: true, build_passed: true, command: "npm test", duration_seconds: 0.2, cases: [] };
+      },
+      previewFn: async ({ frameworkInfo }) => ({
+        status: "READY",
+        url: "https://preview.swaplyone.dev",
+        framework: frameworkInfo.framework,
+        build_command: "npm run build",
+        start_command: "npm run preview",
+        build_log_excerpt: ["OK"],
+        build_error_message: null,
+      }),
+    });
+
+    assert.equal(res.status, "REVIEW_REQUIRED");
+    assert.equal(res.providerKind, "GeminiProvider");
+    assert.equal(res.fallbackFromProvider, "AntigravitySDKProvider");
+    assert.equal(verifyAttempt, 2);
+    assert.equal(callbacks.some((c) => Boolean(c.fallback_notice)), true);
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});

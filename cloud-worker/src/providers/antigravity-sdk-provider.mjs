@@ -3,19 +3,26 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import { BaseCodingProvider } from "./provider-interface.mjs";
 
 const execFileAsync = promisify(execFile);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_PYTHON_RUNNER = path.join(__dirname, "antigravity_sdk_runner.py");
 
 /**
- * Integrates with the Antigravity SDK runtime inside the isolated cloud worker container.
- * Explicitly NOT a managed Google Remote Agents API (isManagedRemoteAgentsAPI = false).
+ * Primary coding engine integrating with Google's official Antigravity Python SDK (`google-antigravity`)
+ * or a configured Antigravity SDK endpoint/CLI in a headless cloud container.
+ * Explicitly NOT a managed Google Remote Agents API (isManagedRemoteAgentsAPI = false)
+ * and NEVER simulates Antigravity using plain Gemini API completions.
  */
 export class AntigravitySDKProvider extends BaseCodingProvider {
   constructor({
     sdkCommand = process.env.ANTIGRAVITY_SDK_COMMAND,
     sdkEndpoint = process.env.ANTIGRAVITY_SDK_ENDPOINT,
     sdkApiKey = process.env.ANTIGRAVITY_SDK_API_KEY,
+    pythonExecutable = process.env.AGENTHUB_PYTHON_BIN || (process.platform === "win32" ? "python" : "python3"),
+    pythonRunnerPath = DEFAULT_PYTHON_RUNNER,
     fetchImpl = fetch,
     execImpl = execFileAsync,
   } = {}) {
@@ -23,14 +30,17 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
     this.sdkCommand = sdkCommand;
     this.sdkEndpoint = sdkEndpoint;
     this.sdkApiKey = sdkApiKey;
+    this.pythonExecutable = pythonExecutable;
+    this.pythonRunnerPath = pythonRunnerPath;
     this.fetchImpl = fetchImpl;
-    this.execImpl = execImpl;
+    this.execImpl = execFileAsync === execImpl ? execFileAsync : execImpl;
   }
 
   async execute(context) {
+    const model = context.model || "antigravity-agent-sdk-v1";
     await context.onLog?.(
       "INFO",
-      `Executing AntigravitySDKProvider (${context.model || "antigravity-agent-sdk-v1"}) in isolated workspace`,
+      `Executing primary engine AntigravitySDKProvider (${model}) in isolated workspace`,
     );
 
     if (this.sdkEndpoint) {
@@ -42,10 +52,11 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
         },
         body: JSON.stringify({
           workspaceDir: context.workspaceDir,
-          model: context.model,
+          model,
           instructions: context.instructionsText,
           messages: context.messages,
           repoFiles: context.repoFiles.slice(0, 200),
+          frameworkInfo: context.frameworkInfo,
         }),
       });
 
@@ -57,39 +68,67 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
       return {
         summary: String(result.summary ?? "Applied changes via AntigravitySDKProvider."),
         edits: Array.isArray(result.edits) ? result.edits : [],
+        usageRecord: {
+          provider_kind: "AntigravitySDKProvider",
+          model,
+          tokens_used: null,
+          requests_count: 1,
+          estimated_cost_usd: null,
+          telemetry_available: false,
+          notes: "Executed via Antigravity SDK endpoint; quota telemetry unavailable.",
+        },
       };
     }
 
-    if (this.sdkCommand) {
-      const promptFile = path.join(os.tmpdir(), `agenthub-ag-sdk-${Date.now()}.json`);
-      await fs.writeFile(
-        promptFile,
-        JSON.stringify({
-          workspaceDir: context.workspaceDir,
-          model: context.model,
-          instructions: context.instructionsText,
-          messages: context.messages,
-        }),
-        "utf8",
-      );
-
-      try {
-        const { stdout } = await this.execImpl(this.sdkCommand, ["--input", promptFile], {
-          cwd: context.workspaceDir,
-          maxBuffer: 10 * 1024 * 1024,
-        });
-        const parsed = JSON.parse(stdout);
-        return {
-          summary: String(parsed.summary ?? "Applied changes via AntigravitySDKProvider CLI."),
-          edits: Array.isArray(parsed.edits) ? parsed.edits : [],
-        };
-      } finally {
-        await fs.rm(promptFile, { force: true });
-      }
-    }
-
-    throw new Error(
-      "AntigravitySDKProvider requires ANTIGRAVITY_SDK_COMMAND or ANTIGRAVITY_SDK_ENDPOINT in the cloud worker environment.",
+    const promptFile = path.join(os.tmpdir(), `agenthub-ag-sdk-${Date.now()}.json`);
+    await fs.writeFile(
+      promptFile,
+      JSON.stringify({
+        workspaceDir: context.workspaceDir,
+        model,
+        instructions: context.instructionsText,
+        messages: context.messages,
+        frameworkInfo: context.frameworkInfo,
+      }),
+      "utf8",
     );
+
+    try {
+      const command = this.sdkCommand || this.pythonExecutable;
+      const args = this.sdkCommand
+        ? ["--input", promptFile]
+        : [this.pythonRunnerPath, "--input", promptFile];
+
+      const { stdout, stderr } = await this.execImpl(command, args, {
+        cwd: context.workspaceDir,
+        maxBuffer: 20 * 1024 * 1024,
+      });
+
+      if (stderr && context.onLog) {
+        for (const line of String(stderr).split(/\r?\n/).filter(Boolean).slice(-12)) {
+          await context.onLog("INFO", line);
+        }
+      }
+
+      const parsed = JSON.parse(stdout);
+      return {
+        summary: String(parsed.summary ?? "Applied changes via Google Antigravity Python SDK."),
+        edits: Array.isArray(parsed.edits) ? parsed.edits : [],
+        usageRecord: {
+          provider_kind: "AntigravitySDKProvider",
+          model,
+          tokens_used: null,
+          requests_count: 1,
+          estimated_cost_usd: null,
+          telemetry_available: false,
+          notes: "Executed via google-antigravity Python SDK; token quota telemetry unavailable.",
+        },
+      };
+    } catch (error) {
+      const detail = error?.stderr ? String(error.stderr).trim() : error.message;
+      throw new Error(`AntigravitySDKProvider execution failed: ${detail.slice(0, 500)}`);
+    } finally {
+      await fs.rm(promptFile, { force: true });
+    }
   }
 }

@@ -63,37 +63,36 @@ enum MockDataFactory {
     static func makeProviderProfiles() -> [CodingProviderProfile] {
         [
             CodingProviderProfile(
-                kind: .gemini,
-                subtitle: "Fast & powerful server-side Gemini agent",
-                integrationBoundaryNote: "Executes inside the isolated cloud worker using server-side credentials.",
-                isManagedRemoteAgentsAPI: false,
-                isReadyInPhase1Mock: true,
-                capabilities: [
-                    "Multimodal codebase reasoning",
-                    "Structured patch & tool execution",
-                    "Automated test & build repair",
-                    "Iterative follow-up revisions"
-                ],
-                statusLabel: "Mock Ready (Phase 3 Cloud)"
-            ),
-            CodingProviderProfile(
                 kind: .antigravitySDK,
-                subtitle: "Advanced coding via Antigravity SDK runtime",
-                integrationBoundaryNote: "Runs the Antigravity SDK inside the worker container. Distinct from any managed Google Remote Agents API.",
+                subtitle: "Primary Coding Engine · Google Antigravity Python SDK",
+                integrationBoundaryNote: "Primary engine executing via `google-antigravity` headless SDK in the isolated cloud worker. Distinct from any managed Google Remote Agents API.",
                 isManagedRemoteAgentsAPI: false,
                 isReadyInPhase1Mock: true,
                 capabilities: [
-                    "Autonomous workspace inspection",
-                    "Multi-file refactor & shell tools",
+                    "Autonomous codebase exploration & planning",
+                    "Multi-file edits, dependency install & test repair",
                     "Project instruction file loading",
                     "Branch-persistent revision rounds"
                 ],
-                statusLabel: "Mock Ready (Phase 3 Cloud)"
+                statusLabel: "Primary Engine (Default)"
+            ),
+            CodingProviderProfile(
+                kind: .gemini,
+                subtitle: "Secondary Coding Engine & Optional Fallback",
+                integrationBoundaryNote: "Executes via Google Gemini / Vertex Express API when manually selected or when explicit fallback is enabled.",
+                isManagedRemoteAgentsAPI: false,
+                isReadyInPhase1Mock: true,
+                capabilities: [
+                    "Code analysis & error explanations",
+                    "Manual secondary coding tasks",
+                    "Opt-in fallback when Antigravity fails"
+                ],
+                statusLabel: "Secondary Engine"
             ),
             CodingProviderProfile(
                 kind: .futureManagedAntigravity,
                 subtitle: "Future managed remote agent adapter",
-                integrationBoundaryNote: "Placeholder provider abstraction reserved for a future managed remote-agent service. Not active in Phase 1.",
+                integrationBoundaryNote: "Placeholder provider abstraction reserved for a future managed remote-agent service.",
                 isManagedRemoteAgentsAPI: true,
                 isReadyInPhase1Mock: false,
                 capabilities: [
@@ -160,8 +159,8 @@ enum MockDataFactory {
             repositoryName: "swaply-team/SwaplyOne",
             baseBranch: "main",
             featureBranch: "agenthub/login-google-auth",
-            providerKind: .gemini,
-            selectedModel: "gemini-2.5-pro",
+            providerKind: .antigravitySDK,
+            selectedModel: "antigravity-agent-sdk-v1",
             status: .reviewRequired,
             progress: 0.78,
             revisionCount: 2,

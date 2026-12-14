@@ -65,12 +65,13 @@ final class NewTaskViewModel {
 
     var repositories: [RepositoryProject] = []
     var selectedRepository: RepositoryProject?
-    var selectedProvider: CodingProviderKind = .gemini
-    var selectedModel: String = CodingProviderKind.gemini.defaultModel
+    var selectedProvider: CodingProviderKind = .antigravitySDK
+    var selectedModel: String = CodingProviderKind.antigravitySDK.defaultModel
     var baseBranch: String = "main"
     var promptText: String = ""
     var isSubmitting = false
     var errorMessage: String?
+    private var hasManuallyChangedProvider = false
 
     let suggestedPrompts: [String] = [
         "Add dark-mode toggle with persistent localStorage state and unit tests",
@@ -81,29 +82,28 @@ final class NewTaskViewModel {
     init(
         taskService: TaskStore,
         repositoryService: RepositoryStore,
-        defaultProvider: CodingProviderKind = .gemini,
+        defaultProvider: CodingProviderKind = .antigravitySDK,
         aiUsageStore: AIUsageStore? = nil
     ) {
         self.taskService = taskService
         self.repositoryService = repositoryService
         self.aiUsageStore = aiUsageStore
-        self.selectedProvider = defaultProvider.isSelectableForNewTasks ? defaultProvider : .gemini
+        self.selectedProvider = defaultProvider.isSelectableForNewTasks ? defaultProvider : .antigravitySDK
         self.selectedModel = self.selectedProvider.defaultModel
     }
 
     func load(preselectedRepository: RepositoryProject? = nil) async {
         repositories = (try? await repositoryService.fetchRepositories()) ?? []
         if let preselectedRepository {
-            selectedRepository = preselectedRepository
-            baseBranch = preselectedRepository.defaultBranch
-        } else if selectedRepository == nil {
-            selectedRepository = repositories.first
-            baseBranch = repositories.first?.defaultBranch ?? "main"
+            selectRepository(preselectedRepository)
+        } else if selectedRepository == nil, let first = repositories.first {
+            selectRepository(first)
         }
     }
 
     func selectProvider(_ kind: CodingProviderKind) {
         guard kind.isSelectableForNewTasks else { return }
+        hasManuallyChangedProvider = true
         selectedProvider = kind
         selectedModel = kind.defaultModel
     }
@@ -111,6 +111,10 @@ final class NewTaskViewModel {
     func selectRepository(_ repo: RepositoryProject) {
         selectedRepository = repo
         baseBranch = repo.defaultBranch
+        if !hasManuallyChangedProvider, repo.defaultProvider.isSelectableForNewTasks {
+            selectedProvider = repo.defaultProvider
+            selectedModel = repo.defaultProvider.defaultModel
+        }
     }
 
     var canSubmit: Bool {
@@ -154,7 +158,8 @@ final class NewTaskViewModel {
                     providerKind: selectedProvider,
                     selectedModel: selectedModel,
                     prompt: trimmed,
-                    baseBranch: baseBranch
+                    baseBranch: baseBranch,
+                    autoFallbackEnabled: aiUsageStore?.budget.autoFallbackEnabled ?? false
                 )
             )
             promptText = ""

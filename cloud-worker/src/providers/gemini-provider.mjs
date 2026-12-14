@@ -87,9 +87,24 @@ export class GeminiProvider extends BaseCodingProvider {
       throw new Error("Gemini API response did not contain an edits array.");
     }
 
+    const totalTokenCount = typeof data?.usageMetadata?.totalTokenCount === "number"
+      ? data.usageMetadata.totalTokenCount
+      : null;
+
     return {
       summary: String(parsed.summary ?? "Applied requested changes via GeminiProvider."),
       edits: parsed.edits,
+      usageRecord: {
+        provider_kind: "GeminiProvider",
+        model,
+        tokens_used: totalTokenCount,
+        requests_count: 1,
+        estimated_cost_usd: totalTokenCount !== null ? Number(((totalTokenCount / 1_000_000) * 1.25).toFixed(4)) : null,
+        telemetry_available: totalTokenCount !== null,
+        notes: totalTokenCount !== null
+          ? "Token usage reported by Gemini usageMetadata."
+          : "Usage metadata unavailable from API response.",
+      },
     };
   }
 }
