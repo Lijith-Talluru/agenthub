@@ -121,6 +121,7 @@ final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDeleg
     ) async {
         let userInfo = response.notification.request.content.userInfo
         let taskID = (userInfo["task_id"] as? String).flatMap(UUID.init(uuidString:))
+        let questionID = (userInfo["question_id"] as? String).flatMap(UUID.init(uuidString:))
         let actionID = response.actionIdentifier
         let textReply = (response as? UNTextInputNotificationResponse)?.userText
 
@@ -141,7 +142,7 @@ final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDeleg
             case AgentHubNotificationActionID.replyToAgent:
                 if let taskID, let reply = textReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Task {
-                        _ = try? await env.taskService.answerQuestion(taskID: taskID, questionID: nil, reply: reply)
+                        _ = try? await env.taskService.answerQuestion(taskID: taskID, questionID: questionID, reply: reply)
                     }
                     env.openTask(taskID)
                 }

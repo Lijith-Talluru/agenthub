@@ -264,7 +264,7 @@ final class MockTaskService: TaskServiceProtocol {
         return tasks[index]
     }
 
-    func answerQuestion(taskID: UUID, questionID: UUID, reply: String) async throws -> AgentTask {
+    func answerQuestion(taskID: UUID, questionID: UUID?, reply: String) async throws -> AgentTask {
         let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw MockServiceError.invalidInput("Please provide a reply.")
@@ -273,7 +273,10 @@ final class MockTaskService: TaskServiceProtocol {
             throw MockServiceError.taskNotFound
         }
         let now = Date()
-        if let qIndex = tasks[index].pendingQuestions.firstIndex(where: { $0.id == questionID }) {
+        if let qIndex = tasks[index].pendingQuestions.firstIndex(where: { q in
+            if let questionID { return q.id == questionID }
+            return q.isPending
+        }) {
             tasks[index].pendingQuestions[qIndex].status = "ANSWERED"
             tasks[index].pendingQuestions[qIndex].userReply = trimmed
             tasks[index].pendingQuestions[qIndex].answeredAt = now

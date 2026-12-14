@@ -102,6 +102,9 @@ struct TaskDetailView: View {
                         await viewModel.refreshTask()
                     }
                 }
+                .onDisappear {
+                    speechService.stopRecording()
+                }
             } else {
                 ContentUnavailableView("Task Not Found", systemImage: "exclamationmark.triangle")
             }

@@ -58,6 +58,9 @@ struct NewTaskView: View {
             await viewModel.load(preselectedRepository: environment.preselectedRepositoryForNewTask)
             environment.preselectedRepositoryForNewTask = nil
         }
+        .onDisappear {
+            speechService.stopRecording()
+        }
     }
 
     private var projectSelectorCard: some View {

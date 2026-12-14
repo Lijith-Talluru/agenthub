@@ -31,6 +31,7 @@ final class SpeechPromptService {
         recognitionRequest = nil
         recognitionTask = nil
         isRecording = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func startRecording(onTranscript: @escaping (String) -> Void) async {

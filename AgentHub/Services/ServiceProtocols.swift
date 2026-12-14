@@ -39,7 +39,7 @@ protocol TaskServiceProtocol: AnyObject {
     func cancelTask(taskID: UUID) async throws -> AgentTask
     func retryTask(taskID: UUID) async throws -> AgentTask
     func rollbackTask(taskID: UUID) async throws -> AgentTask
-    func answerQuestion(taskID: UUID, questionID: UUID, reply: String) async throws -> AgentTask
+    func answerQuestion(taskID: UUID, questionID: UUID?, reply: String) async throws -> AgentTask
     func resetMockData() async
 }
 

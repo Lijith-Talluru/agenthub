@@ -676,7 +676,7 @@ final class SupabaseTaskService: TaskServiceProtocol {
         return refreshed
     }
 
-    func answerQuestion(taskID: UUID, questionID: UUID, reply: String) async throws -> AgentTask {
+    func answerQuestion(taskID: UUID, questionID: UUID?, reply: String) async throws -> AgentTask {
         let _: DispatchResponse = try await client.invokeFunction(
             "dispatch-task",
             body: DispatchRequest(

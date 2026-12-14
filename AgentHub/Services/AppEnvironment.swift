@@ -105,7 +105,7 @@ final class TaskStore: TaskServiceProtocol {
         return updated
     }
 
-    func answerQuestion(taskID: UUID, questionID: UUID, reply: String) async throws -> AgentTask {
+    func answerQuestion(taskID: UUID, questionID: UUID?, reply: String) async throws -> AgentTask {
         let updated = try await activeService.answerQuestion(taskID: taskID, questionID: questionID, reply: reply)
         upsertLocalCache(updated)
         return updated

@@ -130,6 +130,7 @@ final class SettingsViewModel {
             authPassword = ""
             _ = try? await environment.repositoryService.fetchRepositories()
             _ = try? await environment.taskService.fetchTasks()
+            await environment.aiUsageStore.refreshFromSupabase(client: environment.supabaseClient)
             statusBannerMessage = "Signed in as \(session.email ?? "Developer"). Live Supabase mode active."
         } catch {
             authErrorMessage = error.localizedDescription

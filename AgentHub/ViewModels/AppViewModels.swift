@@ -322,7 +322,7 @@ final class TaskDetailViewModel {
         }
     }
 
-    func answerQuestion(questionID: UUID, reply: String) async {
+    func answerQuestion(questionID: UUID?, reply: String) async {
         let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         isPerformingAction = true
