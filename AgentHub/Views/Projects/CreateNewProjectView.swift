@@ -63,7 +63,7 @@ struct CreateNewProjectView: View {
             if isSubmitting {
                 VStack(spacing: 16) {
                     Spacer()
-                    PawLoadingView(size: 74, label: "Creating GitHub repo & launching Antigravity...")
+                    PawLoadingView(size: 74, message: "Creating GitHub repo & launching Antigravity...")
                     Text("Provisioning repository, cloud workspace, and pending local clone request.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)

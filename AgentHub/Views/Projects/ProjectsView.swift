@@ -17,10 +17,10 @@ struct ProjectsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 12) {
-                SakuraTopWatermark(subtitle: environment.workspaceStore.activeProfile?.name ?? "Repositories")
+                SakuraTopWatermark(height: 150, opacity: 0.35)
 
                 if viewModel.isRefreshing && viewModel.filteredRepositories.isEmpty {
-                    PawLoadingView(size: 56, label: "Syncing repositories...")
+                    PawLoadingView(size: 56, message: "Syncing repositories...")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 36)
                 } else if viewModel.filteredRepositories.isEmpty {

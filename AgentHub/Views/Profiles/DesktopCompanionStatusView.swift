@@ -11,10 +11,10 @@ struct DesktopCompanionStatusView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                SakuraTopWatermark(subtitle: "Desktop Companion & Workspaces")
+                SakuraTopWatermark(height: 150, opacity: 0.35)
 
                 if isRefreshing {
-                    PawLoadingView(size: 52, label: "Checking laptop sync state...")
+                    PawLoadingView(size: 52, message: "Checking laptop sync state...")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 16)
                 }

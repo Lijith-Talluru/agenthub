@@ -6,7 +6,7 @@ struct AgentsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SakuraTopWatermark(subtitle: "Cloud AI Providers")
+                SakuraTopWatermark(height: 150, opacity: 0.35)
 
                 PhaseBannerView(
                     title: "Provider Abstraction Boundary",
