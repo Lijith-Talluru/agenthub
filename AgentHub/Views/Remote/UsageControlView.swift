@@ -5,6 +5,7 @@ struct UsageControlView: View {
 
     @State private var isShowingConnections = false
     @State private var isShowingCompanion = false
+    @State private var isShowingProfileManager = false
     @State private var actionFeedback: String?
 
     private var activeAntigravity: AntigravityAccount? {
@@ -17,13 +18,9 @@ struct UsageControlView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            AppTheme.canvasBackground.ignoresSafeArea()
-            SakuraTopWatermark(height: 170, opacity: 0.4)
-                .ignoresSafeArea(edges: .top)
-
+        SakuraScreenScaffold(topHeight: 170, topOpacity: 0.42, bottomHeight: 135) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
                     googleAccountCard
                     googleQuotaSection
                     sparkFlowTaskStatsSection
@@ -31,8 +28,8 @@ struct UsageControlView: View {
                     connectionsAndSignOutSection
                 }
                 .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 28)
+                .padding(.top, 10)
+                .padding(.bottom, 24)
             }
             .refreshable {
                 await environment.reloadActiveWorkspaceData()
@@ -50,41 +47,52 @@ struct UsageControlView: View {
                 DesktopCompanionStatusView(environment: environment)
             }
         }
+        .sheet(isPresented: $isShowingProfileManager) {
+            ProfileSelectionView(environment: environment, allowDismiss: true)
+        }
         .task {
             await environment.reloadActiveWorkspaceData()
         }
     }
 
     private var googleAccountCard: some View {
-        SectionCard {
+        SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                HStack(spacing: 10) {
                     Image("AppMascotLogo")
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 40, height: 40)
+                        .frame(width: 38, height: 38)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(AppTheme.softGold.opacity(0.65), lineWidth: 1)
+                        )
+
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(activeAntigravity?.label ?? "Google Antigravity Account")
-                            .font(.headline.weight(.bold))
+                        Text(activeAntigravity?.label ?? "Google Antigravity")
+                            .font(.subheadline.weight(.bold))
                             .foregroundStyle(AppTheme.textPrimary)
-                        Text(activeAntigravity?.accountIdentity ?? "Sign in via `agy login --no-browser` on your cloud VM")
+                        Text(activeAntigravity?.accountIdentity ?? "Authenticate via `agy login --no-browser` on your cloud VM")
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(1)
                     }
+
                     Spacer()
+
                     let connected = activeAntigravity?.authStatus == .connected
                     Text(connected ? "Connected" : (activeAntigravity?.authStatus.displayLabel ?? "Not Linked"))
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(connected ? AppTheme.success : AppTheme.warning)
+                        .foregroundStyle(connected ? AppTheme.sakuraSuccess : AppTheme.warning)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background((connected ? AppTheme.success : AppTheme.warning).opacity(0.14), in: Capsule())
+                        .background((connected ? AppTheme.sakuraSuccess : AppTheme.warning).opacity(0.14), in: Capsule())
                 }
 
                 if let tier = latestTelemetryTask?.antigravityTier ?? latestTelemetryTask?.lastUsageSnapshot?.tier?.name {
-                    HStack {
-                        Text("Subscription Tier:")
+                    HStack(spacing: 6) {
+                        Text("Tier:")
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                         Text(tier)
@@ -94,6 +102,7 @@ struct UsageControlView: View {
                             Text("· \(model)")
                                 .font(.caption.monospaced())
                                 .foregroundStyle(AppTheme.textSecondary)
+                                .lineLimit(1)
                         }
                     }
                 }
@@ -102,10 +111,10 @@ struct UsageControlView: View {
     }
 
     private var googleQuotaSection: some View {
-        SectionCard {
+        SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Official Google Quota & Rate Limits")
-                    .font(.headline.weight(.semibold))
+                Text("Google AI Pro Quota & Telemetry")
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(AppTheme.textPrimary)
 
                 if let windows = latestTelemetryTask?.lastUsageSnapshot?.quotaSnapshots, !windows.isEmpty {
@@ -113,7 +122,7 @@ struct UsageControlView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(window.window)
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.textPrimary)
                                 if let reset = window.resetAt {
                                     Text("Resets: \(reset)")
@@ -123,7 +132,8 @@ struct UsageControlView: View {
                             }
                             Spacer()
                             Text(window.remaining)
-                                .font(.headline.weight(.bold))
+                                .font(.subheadline.weight(.bold))
+                                .monospacedDigit()
                                 .foregroundStyle(AppTheme.inkBlack)
                         }
                         .padding(10)
@@ -133,19 +143,19 @@ struct UsageControlView: View {
                     Text(environment.aiUsageStore.antigravityUsage.rateLimitStatus)
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.textSecondary)
-                    Text("Quota percentages are shown strictly when reported by the official Antigravity runtime (`agy usage`). SparkFlow never invents quota figures.")
+                    Text("Quota figures appear strictly when returned by the official Antigravity runtime (`agy usage`).")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textMuted)
                 }
 
                 if let turn = latestTelemetryTask?.lastUsageSnapshot?.turnUsage, let total = turn.totalTokens {
                     HStack {
-                        Text("Latest ACP Turn Telemetry")
+                        Text("Latest Turn Tokens")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.textSecondary)
                         Spacer()
-                        Text("\(total) tokens (in: \(turn.inputTokens ?? 0), out: \(turn.outputTokens ?? 0))")
-                            .font(.caption.monospaced())
+                        Text("\(total) (in: \(turn.inputTokens ?? 0), out: \(turn.outputTokens ?? 0))")
+                            .font(.caption2.monospaced())
                             .foregroundStyle(AppTheme.textPrimary)
                     }
                 }
@@ -158,24 +168,24 @@ struct UsageControlView: View {
         let activeCount = tasks.filter { $0.status.isActiveExecution }.count
         let completedCount = tasks.filter { $0.status == .completed || $0.status == .reviewRequired || $0.status == .prCreated }.count
 
-        return SectionCard {
+        return SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("SparkFlow Session Statistics")
-                    .font(.headline.weight(.semibold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(AppTheme.textPrimary)
 
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     statTile(title: "Total Tasks", value: "\(tasks.count)")
                     statTile(title: "Active", value: "\(activeCount)")
                     statTile(title: "Ready / Done", value: "\(completedCount)")
                 }
 
                 if let recordedTokens = environment.aiUsageStore.antigravityUsage.apiTokensUsed {
-                    Text("Recorded runtime tokens across sessions: \(recordedTokens)")
+                    Text("Recorded runtime tokens: \(recordedTokens)")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
-                Text("SparkFlow task statistics are tracked separately from Google's official subscription quota.")
+                Text("Tracked separately from Google's official subscription quota.")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textMuted)
             }
@@ -185,24 +195,24 @@ struct UsageControlView: View {
     private var sessionManagementSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Sessions & Controls")
-                .font(.headline)
+                .font(.headline.weight(.semibold))
                 .foregroundStyle(AppTheme.textPrimary)
 
             if let actionFeedback {
                 Text(actionFeedback)
                     .font(.caption)
-                    .foregroundStyle(AppTheme.success)
+                    .foregroundStyle(AppTheme.sakuraSuccess)
             }
 
             if environment.taskService.tasks.isEmpty {
-                SectionCard {
-                    Text("No sessions recorded yet.")
+                SectionCard(padding: 14) {
+                    Text("No active or previous sessions recorded yet.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
             } else {
                 ForEach(environment.taskService.tasks.prefix(10)) { task in
-                    SectionCard {
+                    SectionCard(padding: 14) {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Text("#\(task.displayNumber) · \(task.title)")
@@ -258,17 +268,38 @@ struct UsageControlView: View {
     }
 
     private var connectionsAndSignOutSection: some View {
-        SectionCard {
+        SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 12) {
+                Button {
+                    isShowingProfileManager = true
+                } label: {
+                    HStack {
+                        Label("Workspaces & Profiles", systemImage: "person.2.crop.square.stack")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text(environment.workspaceStore.activeProfile?.name ?? "")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textMuted)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.textPrimary)
+
+                Divider()
+
                 Button {
                     isShowingConnections = true
                 } label: {
                     HStack {
-                        Label("Manage Antigravity & GitHub Connections", systemImage: "link")
+                        Label("Antigravity & GitHub Connections", systemImage: "link")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption)
+                            .foregroundStyle(AppTheme.textMuted)
                     }
                 }
                 .buttonStyle(.plain)
@@ -280,11 +311,12 @@ struct UsageControlView: View {
                     isShowingCompanion = true
                 } label: {
                     HStack {
-                        Label("Desktop Companion (Optional Local Sync)", systemImage: "laptopcomputer")
+                        Label("Desktop Companion (Optional Sync)", systemImage: "laptopcomputer")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption)
+                            .foregroundStyle(AppTheme.textMuted)
                     }
                 }
                 .buttonStyle(.plain)
@@ -305,13 +337,14 @@ struct UsageControlView: View {
         VStack(spacing: 4) {
             Text(value)
                 .font(.headline.weight(.bold))
+                .monospacedDigit()
                 .foregroundStyle(AppTheme.inkBlack)
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(AppTheme.textSecondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
+        .padding(.vertical, 9)
         .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

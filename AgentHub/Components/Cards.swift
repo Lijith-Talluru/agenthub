@@ -18,9 +18,9 @@ struct SectionCard<Content: View>: View {
             .background(backgroundColor, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
-                    .strokeBorder(AppTheme.hairlineBorder.opacity(0.85), lineWidth: 1)
+                    .strokeBorder(AppTheme.hairlineBorder.opacity(0.75), lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.035), radius: 10, x: 0, y: 3)
+            .shadow(color: Color.black.opacity(0.025), radius: 8, x: 0, y: 2)
     }
 }
 
@@ -32,28 +32,31 @@ struct StatPastelTileView: View {
     let background: Color
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             ZStack {
                 Circle()
-                    .fill(tint)
-                    .frame(width: 34, height: 34)
+                    .fill(tint.opacity(0.92))
+                    .frame(width: 26, height: 26)
                 Image(systemName: systemImage)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
             }
             Text("\(count)")
-                .font(.system(size: 24, weight: .bold))
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .monospacedDigit()
                 .foregroundStyle(AppTheme.textPrimary)
             Text(label)
-                .font(.caption.weight(.medium))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(AppTheme.textSecondary)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .background(background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.vertical, 11)
+        .padding(.horizontal, 6)
+        .background(background.opacity(0.85), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(tint.opacity(0.14), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(tint.opacity(0.18), lineWidth: 1)
         )
     }
 }

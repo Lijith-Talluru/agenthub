@@ -22,20 +22,16 @@ struct PromptsControlView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            AppTheme.canvasBackground.ignoresSafeArea()
-            SakuraTopWatermark(height: 170, opacity: 0.4)
-                .ignoresSafeArea(edges: .top)
-
+        SakuraScreenScaffold(topHeight: 170, topOpacity: 0.42, bottomHeight: 135) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
                     sessionSelectorCard
                     sendAdditionalPromptCard
 
                     if let err = errorMessage ?? environment.remoteControlStore.errorMessage {
                         Text(err)
                             .font(.caption)
-                            .foregroundStyle(AppTheme.danger)
+                            .foregroundStyle(AppTheme.mutedVermilion)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(AppTheme.dangerSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -56,8 +52,8 @@ struct PromptsControlView: View {
                     }
                 }
                 .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 28)
+                .padding(.top, 10)
+                .padding(.bottom, 24)
             }
             .refreshable {
                 await refreshPrompts()
@@ -101,14 +97,14 @@ struct PromptsControlView: View {
     }
 
     private var sessionSelectorCard: some View {
-        SectionCard {
+        SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Target Antigravity Session")
-                    .font(.headline.weight(.semibold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(AppTheme.textPrimary)
 
                 if environment.taskService.tasks.isEmpty {
-                    Text("No sessions yet. Start your first task from the Home tab.")
+                    Text("No sessions yet. Start a New Task from the Home tab.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 } else {
@@ -146,11 +142,11 @@ struct PromptsControlView: View {
     }
 
     private var sendAdditionalPromptCard: some View {
-        SectionCard {
+        SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Send Additional Instruction")
-                        .font(.headline.weight(.semibold))
+                    Text("Follow-Up Instruction")
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(AppTheme.textPrimary)
                     Spacer()
                     Button {
@@ -162,23 +158,24 @@ struct PromptsControlView: View {
                     } label: {
                         Label(speechService.isRecording ? "Stop" : "Voice", systemImage: speechService.isRecording ? "stop.circle.fill" : "mic.fill")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(speechService.isRecording ? AppTheme.danger : AppTheme.mutedVermilion)
+                            .foregroundStyle(speechService.isRecording ? AppTheme.mutedVermilion : AppTheme.textSecondary)
                     }
                     .buttonStyle(.plain)
                 }
 
-                TextField("e.g., Fix the auth bug, improve mobile layout, or re-run tests...", text: $newPromptText, axis: .vertical)
+                TextField("e.g., Fix login edge case, refine mobile layout, or run tests again…", text: $newPromptText, axis: .vertical)
                     .lineLimit(3...6)
+                    .font(.subheadline)
                     .padding(12)
                     .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 InkPillButton(
                     title: selectedTask?.status.isActiveExecution == true ? "Queue for Active Session" : "Send to Antigravity",
-                    trailingSymbol: "arrow.up.circle.fill"
+                    trailingSymbol: "arrow.up.circle.fill",
+                    isDisabled: selectedTask == nil || environment.remoteControlStore.isMutating || newPromptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ) {
                     Task { await sendInstruction() }
                 }
-                .disabled(selectedTask == nil || environment.remoteControlStore.isMutating || newPromptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
     }
@@ -187,18 +184,18 @@ struct PromptsControlView: View {
         let items = environment.remoteControlStore.prompts(for: task.id)
         return VStack(alignment: .leading, spacing: 10) {
             Text("Instruction Queue (\(items.count))")
-                .font(.headline)
+                .font(.headline.weight(.semibold))
                 .foregroundStyle(AppTheme.textPrimary)
 
             if items.isEmpty {
-                SectionCard {
-                    Text("No queued instructions for this session. Any prompt sent while Antigravity is busy queues here cleanly.")
+                SectionCard(padding: 14) {
+                    Text("Instructions sent while Antigravity is running appear here cleanly and execute in order without losing context.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
             } else {
                 ForEach(items) { item in
-                    SectionCard {
+                    SectionCard(padding: 14) {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Text("#\(item.position)")
@@ -213,10 +210,10 @@ struct PromptsControlView: View {
                             if let err = item.errorMessage, !err.isEmpty {
                                 Text(err)
                                     .font(.caption2)
-                                    .foregroundStyle(AppTheme.danger)
+                                    .foregroundStyle(AppTheme.mutedVermilion)
                             }
                             if item.status == .queued {
-                                HStack(spacing: 12) {
+                                HStack(spacing: 10) {
                                     Button("Edit") {
                                         editingPrompt = item
                                         editDraftText = item.promptText
@@ -225,9 +222,7 @@ struct PromptsControlView: View {
                                     .buttonStyle(.bordered)
 
                                     Button("Cancel Prompt", role: .destructive) {
-                                        Task {
-                                            try? await environment.remoteControlStore.cancelQueuedPrompt(id: item.id)
-                                        }
+                                        Task { try? await environment.remoteControlStore.cancelQueuedPrompt(id: item.id) }
                                     }
                                     .font(.caption.weight(.semibold))
                                     .buttonStyle(.bordered)
@@ -243,33 +238,42 @@ struct PromptsControlView: View {
     private func conversationHistorySection(for task: AgentTask) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Session Conversation")
-                .font(.headline)
+                .font(.headline.weight(.semibold))
                 .foregroundStyle(AppTheme.textPrimary)
 
             if task.messages.isEmpty {
-                SectionCard {
-                    Text("Pull down to refresh or open full details once the worker streams messages.")
+                SectionCard(padding: 14) {
+                    Text("Pull down to refresh once Antigravity streams messages.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
             } else {
                 ForEach(task.messages) { message in
-                    SectionCard {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(message.authorLabel)
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(message.sender == .user ? AppTheme.mutedVermilion : AppTheme.inkBlack)
-                                Spacer()
-                                Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-                                    .font(.caption2)
-                                    .foregroundStyle(AppTheme.textMuted)
-                            }
-                            Text(message.body)
-                                .font(.subheadline)
-                                .foregroundStyle(AppTheme.textPrimary)
+                    let isUser = message.sender == .user
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(message.authorLabel)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(isUser ? AppTheme.mutedVermilion : AppTheme.inkBlack)
+                            Spacer()
+                            Text(message.timestamp.formatted(date: .omitted, time: .shortened))
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textMuted)
                         }
+                        Text(message.body)
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textPrimary)
                     }
+                    .padding(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        isUser ? AppTheme.softBlush : Color.white.opacity(0.95),
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder((isUser ? AppTheme.sakuraPink : AppTheme.hairlineBorder).opacity(0.75), lineWidth: 1)
+                    )
                 }
             }
         }
@@ -278,10 +282,10 @@ struct PromptsControlView: View {
     private func promptStatusBadge(_ status: PromptQueueStatus) -> some View {
         let color: Color = switch status {
         case .queued: AppTheme.warning
-        case .running: AppTheme.accent
-        case .completed: AppTheme.success
+        case .running: AppTheme.fujiBlue
+        case .completed: AppTheme.sakuraSuccess
         case .cancelled: AppTheme.textMuted
-        case .failed: AppTheme.danger
+        case .failed: AppTheme.mutedVermilion
         }
         return Text(status.displayLabel.uppercased())
             .font(.caption2.weight(.bold))
