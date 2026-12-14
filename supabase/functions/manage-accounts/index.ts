@@ -15,6 +15,7 @@ interface ManageAccountPayload {
   account_id?: string;
   label?: string;
   auth_mode?: "gemini_api_key" | "vertex_express_key" | "agy_cli_session" | "cloud_adc";
+  account_identity?: string;
   credential_secret?: string;
   connection_mode?: "oauth_token" | "fine_grained_pat" | "github_app";
   github_token?: string;
@@ -83,7 +84,7 @@ async function verifyAntigravityCredential(
       valid: false,
       identity: "",
       error:
-        "Personal Google Account OAuth tokens from local Antigravity OS keyrings cannot be extracted or used in shared remote cloud workers, and Antigravity Remote Agents excludes the Free plan. Use a free Google AI Studio API key ($0, AIza...) with the official google-antigravity SDK, or run `agy remote-control start` on your own always-on host.",
+        "Never upload or extract OAuth tokens for agy_cli_session. Sign in directly on your persistent host/VM using `agy login` or `agy login --no-browser` with empty credential_secret.",
     };
   }
 
@@ -181,10 +182,97 @@ Deno.serve(async (req: Request) => {
 
   if (body.action === "connect_antigravity") {
     const label = (body.label ?? "").trim();
-    const authMode = body.auth_mode ?? "gemini_api_key";
+    const authMode = body.auth_mode ?? "agy_cli_session";
     const secret = (body.credential_secret ?? "").trim();
-    if (!label || !secret) {
-      return errorResponse("label and credential_secret are required", 400);
+    if (!label) {
+      return errorResponse("label is required", 400);
+    }
+
+    if (authMode === "agy_cli_session") {
+      if (secret.length > 0) {
+        return errorResponse(
+          "OAuth token upload is disabled for agy_cli_session. Leave credential_secret empty and sign in natively via `agy login` / `agy login --no-browser` inside your persistent worker host.",
+          400,
+        );
+      }
+
+      const { data: workers } = await supabaseAdmin
+        .from("cloud_workers")
+        .select("id, worker_name, worker_kind, status, endpoint_url")
+        .eq("user_id", userId)
+        .in("worker_kind", ["docker_container", "persistent_vm"])
+        .eq("status", "online")
+        .order("last_heartbeat_at", { ascending: false })
+        .limit(1);
+
+      const onlineWorker = workers?.[0] ?? null;
+      const requestedIdentity = (body.account_identity ?? "").trim();
+      const identity = requestedIdentity || (onlineWorker ? `agy CLI on ${onlineWorker.worker_name}` : "Host agy login session (pending online worker)");
+      const authStatus = onlineWorker ? "connected" : "disconnected";
+      const lastError = onlineWorker
+        ? null
+        : "No online persistent worker VM registered yet. Install agy on your persistent VM, run `agy login --no-browser`, start SparkFlow worker-server, then tap Validate.";
+
+      let accountRow: Record<string, unknown> | null = null;
+      if (body.account_id) {
+        const { data: existing, error: exErr } = await supabaseAdmin
+          .from("antigravity_accounts")
+          .update({
+            label,
+            auth_mode: authMode,
+            account_identity: identity,
+            auth_status: authStatus,
+            last_validated_at: onlineWorker ? new Date().toISOString() : null,
+            last_error: lastError,
+          })
+          .eq("id", body.account_id)
+          .eq("user_id", userId)
+          .eq("workspace_profile_id", profile.id)
+          .select()
+          .single();
+        if (exErr) return errorResponse(exErr.message, 400);
+        accountRow = existing;
+      } else {
+        const { data: created, error: insErr } = await supabaseAdmin
+          .from("antigravity_accounts")
+          .insert({
+            user_id: userId,
+            workspace_profile_id: profile.id,
+            label,
+            auth_mode: authMode,
+            account_identity: identity,
+            auth_status: authStatus,
+            last_validated_at: onlineWorker ? new Date().toISOString() : null,
+            last_error: lastError,
+          })
+          .select()
+          .single();
+        if (insErr) return errorResponse(insErr.message, 400);
+        accountRow = created;
+      }
+
+      const accountId = String(accountRow!.id);
+      if (!profile.default_antigravity_account_id) {
+        await supabaseAdmin
+          .from("workspace_profiles")
+          .update({ default_antigravity_account_id: accountId })
+          .eq("id", profile.id);
+      }
+
+      await supabaseAdmin.from("audit_events").insert({
+        user_id: userId,
+        workspace_profile_id: profile.id,
+        event_type: "antigravity_account.connected",
+        resource_type: "antigravity_accounts",
+        resource_id: accountId,
+        metadata: { auth_mode: authMode, identity, worker_online: Boolean(onlineWorker) },
+      });
+
+      return jsonResponse({ account: accountRow });
+    }
+
+    if (!secret) {
+      return errorResponse("credential_secret is required for key/ADC authentication modes", 400);
     }
 
     const verification = await verifyAntigravityCredential(authMode, secret);
@@ -275,6 +363,32 @@ Deno.serve(async (req: Request) => {
       .eq("workspace_profile_id", profile.id)
       .single();
     if (acctErr || !acct) return errorResponse("Antigravity account not found", 404);
+
+    if (acct.auth_mode === "agy_cli_session") {
+      const { data: workers } = await supabaseAdmin
+        .from("cloud_workers")
+        .select("id, worker_name, worker_kind, status")
+        .eq("user_id", userId)
+        .in("worker_kind", ["docker_container", "persistent_vm"])
+        .eq("status", "online")
+        .order("last_heartbeat_at", { ascending: false })
+        .limit(1);
+      const onlineWorker = workers?.[0] ?? null;
+      const valid = Boolean(onlineWorker);
+      const { data: updated } = await supabaseAdmin
+        .from("antigravity_accounts")
+        .update({
+          auth_status: valid ? "connected" : "disconnected",
+          last_validated_at: new Date().toISOString(),
+          last_error: valid
+            ? null
+            : "No online persistent host/VM worker detected for agy CLI execution. Run `agy login --no-browser` and start worker-server on your VM.",
+        })
+        .eq("id", acct.id)
+        .select()
+        .single();
+      return jsonResponse({ account: updated, valid });
+    }
 
     const { data: cred } = await supabaseAdmin
       .from("account_credentials")

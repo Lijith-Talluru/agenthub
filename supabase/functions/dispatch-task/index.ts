@@ -205,6 +205,7 @@ Deno.serve(async (req: Request) => {
   }
 
   // Verify selected Antigravity account is still connected before dispatching coding execution.
+  let selectedAntigravityAuthMode: string | null = null;
   if (
     ["start", "revise", "retry", "answer_question"].includes(body.action) &&
     task.antigravity_account_id &&
@@ -212,7 +213,7 @@ Deno.serve(async (req: Request) => {
   ) {
     const { data: acct } = await supabase
       .from("antigravity_accounts")
-      .select("id, auth_status, workspace_profile_id")
+      .select("id, auth_status, auth_mode, workspace_profile_id")
       .eq("id", task.antigravity_account_id)
       .single();
     if (!acct || (task.workspace_profile_id && acct.workspace_profile_id !== task.workspace_profile_id)) {
@@ -221,6 +222,7 @@ Deno.serve(async (req: Request) => {
     if (acct.auth_status !== "connected") {
       return errorResponse("Selected Antigravity account is disconnected or expired. Reconnect it before running.", 409);
     }
+    selectedAntigravityAuthMode = String(acct.auth_mode ?? "");
   }
 
   // Audit every worker dispatch action.
@@ -236,13 +238,16 @@ Deno.serve(async (req: Request) => {
       metadata: {
         provider_kind: task.provider_kind,
         antigravity_account_id: task.antigravity_account_id ?? null,
-        execution_target: task.execution_target ?? "github_actions",
+        execution_target: selectedAntigravityAuthMode === "agy_cli_session" ? "container_worker" : (task.execution_target ?? "github_actions"),
       },
     });
   }
 
-  // Execution Provider Abstraction: route to a registered container/VM worker if configured & requested.
-  if (task.execution_target === "container_worker" && supabaseAdmin) {
+  // Execution Provider Abstraction: route to a registered container/VM worker if configured,
+  // or whenever the task uses host-bound `agy_cli_session` OAuth (stateless GitHub runners lack host keyring sessions).
+  const routeToPersistentWorker =
+    task.execution_target === "container_worker" || selectedAntigravityAuthMode === "agy_cli_session";
+  if (routeToPersistentWorker && supabaseAdmin) {
     const { data: worker } = await supabaseAdmin
       .from("cloud_workers")
       .select("*")

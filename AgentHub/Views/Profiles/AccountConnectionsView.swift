@@ -4,7 +4,8 @@ struct AccountConnectionsView: View {
     @Bindable var environment: AppEnvironment
 
     @State private var agLabel: String = ""
-    @State private var agAuthMode: AntigravityAuthMode = .geminiApiKey
+    @State private var agAuthMode: AntigravityAuthMode = .agyCliSession
+    @State private var agIdentityEmail: String = ""
     @State private var agSecret: String = ""
     @State private var showConnectAgSheet = false
 
@@ -92,6 +93,7 @@ struct AccountConnectionsView: View {
                 Spacer()
                 Button {
                     agLabel = ""
+                    agIdentityEmail = ""
                     agSecret = ""
                     errorMessage = nil
                     showConnectAgSheet = true
@@ -283,11 +285,11 @@ struct AccountConnectionsView: View {
                     }
                     Text(agAuthMode.helperNote)
                         .font(.caption)
-                        .foregroundStyle(agAuthMode.isCloudSupported ? AppTheme.textSecondary : AppTheme.mutedVermilion)
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
-                if agAuthMode.isCloudSupported {
+                if agAuthMode.requiresSecretInput {
                     Section("Server-Encrypted Credential") {
-                        SecureField(agAuthMode == .geminiApiKey ? "Paste free AIza... key from AI Studio" : "Paste API key or ADC JSON", text: $agSecret)
+                        SecureField(agAuthMode == .geminiApiKey ? "Paste AIza... key from AI Studio" : "Paste API key or ADC JSON", text: $agSecret)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         Text("Encrypted server-side with AES-256-GCM before storage. Never cached in iOS or logs.")
@@ -295,10 +297,14 @@ struct AccountConnectionsView: View {
                             .foregroundStyle(AppTheme.textMuted)
                     }
                 } else {
-                    Section("Why Cloud OAuth Transfer Is Unsupported") {
-                        Text("For zero-cost cloud execution while your laptop is OFF, select Google AI Studio Free Key ($0) with an AIza... key from aistudio.google.com/apikey. For personal Individual Free OAuth, run `agy remote-control start` on your own always-on machine instead.")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
+                    Section("Persistent Worker Host (`agy login`)") {
+                        TextField("Google Account email (optional, e.g. you@gmail.com)", text: $agIdentityEmail)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.emailAddress)
+                        Text("Sign in natively on your persistent cloud VM or always-on host via `agy login --no-browser`. SparkFlow never extracts or uploads OAuth tokens from your OS keyring.")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textMuted)
                     }
                 }
             }
@@ -318,18 +324,26 @@ struct AccountConnectionsView: View {
                                 try await environment.workspaceStore.connectAntigravity(
                                     label: agLabel,
                                     authMode: agAuthMode,
-                                    secret: agSecret
+                                    secret: agAuthMode.requiresSecretInput ? agSecret : "",
+                                    accountIdentity: agAuthMode.requiresSecretInput ? nil : (agIdentityEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : agIdentityEmail.trimmingCharacters(in: .whitespacesAndNewlines))
                                 )
                                 agSecret = ""
+                                agIdentityEmail = ""
                                 showConnectAgSheet = false
-                                statusMessage = "Antigravity account verified & encrypted."
+                                statusMessage = agAuthMode.requiresSecretInput
+                                    ? "Antigravity account verified & encrypted."
+                                    : "Antigravity CLI host profile saved. Run `agy login --no-browser` on your persistent worker if not yet online."
                             } catch {
                                 errorMessage = error.localizedDescription
                                 showConnectAgSheet = false
                             }
                         }
                     }
-                    .disabled(!agAuthMode.isCloudSupported || agLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || agSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBusy)
+                    .disabled(
+                        agLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                        (agAuthMode.requiresSecretInput && agSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
+                        isBusy
+                    )
                 }
             }
         }

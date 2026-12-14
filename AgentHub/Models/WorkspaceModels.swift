@@ -57,27 +57,31 @@ enum AntigravityAuthMode: String, CaseIterable, Codable, Identifiable, Sendable 
 
     var displayName: String {
         switch self {
-        case .geminiApiKey: return "Google AI Studio Free Key ($0)"
+        case .agyCliSession: return "Google AI Pro OAuth (agy CLI on Host/VM)"
+        case .geminiApiKey: return "Google AI Studio Key (AIza...)"
         case .vertexExpressKey: return "Vertex Express Key (AQ. · Paid Billing)"
-        case .agyCliSession: return "Personal OAuth (Local Host Only)"
         case .cloudAdc: return "Google Cloud ADC JSON (GCP)"
         }
     }
 
     var helperNote: String {
         switch self {
+        case .agyCliSession:
+            return "Uses the official `agy` CLI signed in once via `agy login` / `agy login --no-browser` on your own persistent cloud VM or always-on Mac/Linux host. Preserves your Google AI Pro quota with zero Vertex AI or Gemini API billing."
         case .geminiApiKey:
-            return "Official google-antigravity SDK key (AIza...) with Google AI Studio free tier ($0, no GCP billing). Works in cloud workers while your laptop is OFF."
+            return "Official google-antigravity SDK key (AIza...) with Google AI Studio. Works in stateless GitHub Actions runners."
         case .vertexExpressKey:
             return "Vertex AI Express key (AQ.) — requires Vertex AI API and Cloud Billing enabled on your GCP project."
-        case .agyCliSession:
-            return "Personal Google Individual Free OAuth is bound to your computer's OS keyring and excluded from Google Remote Agents. Transferring local OAuth tokens to cloud workers is unsupported."
         case .cloudAdc:
             return "Google Cloud authorized_user or service_account JSON for Vertex AI billed projects."
         }
     }
 
     var isCloudSupported: Bool {
+        true
+    }
+
+    var requiresSecretInput: Bool {
         self != .agyCliSession
     }
 }

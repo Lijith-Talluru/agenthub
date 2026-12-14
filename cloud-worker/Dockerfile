@@ -4,6 +4,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     AGENTHUB_WORKSPACE_ROOT=/tmp/agenthub-workspaces \
     AGENTHUB_PYTHON_BIN=python3 \
+    AGY_CLI_DISABLE_AUTO_UPDATE=true \
+    ANTIGRAVITY_RUNNER=agy_cli \
     PORT=8080
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -12,9 +14,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     python3 \
     python3-pip \
+    dbus-user-session \
+    gnome-keyring \
+    libsecret-1-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install official Google Antigravity Python SDK into container image (no secrets baked in)
+# Install legacy google-antigravity Python SDK (only used for explicit API-key / Vertex modes)
 RUN pip3 install --no-cache-dir --break-system-packages google-antigravity
 
 WORKDIR /app
@@ -23,10 +28,15 @@ COPY package.json ./
 COPY src ./src
 
 RUN useradd --create-home --shell /bin/bash agenthub \
-    && mkdir -p /tmp/agenthub-workspaces \
-    && chown -R agenthub:agenthub /app /tmp/agenthub-workspaces
+    && mkdir -p /tmp/agenthub-workspaces /home/agenthub/.local/bin \
+    && chown -R agenthub:agenthub /app /tmp/agenthub-workspaces /home/agenthub
 
 USER agenthub
+ENV HOME=/home/agenthub \
+    PATH="/home/agenthub/.local/bin:${PATH}"
+
+# Install official Google Antigravity CLI (`agy`) without baking any credentials into the image
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash || true
 
 EXPOSE 8080
 

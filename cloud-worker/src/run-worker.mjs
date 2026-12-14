@@ -232,7 +232,13 @@ export async function executeWorkerTask({
 
     // 5. Execute primary/selected AI coding provider (default: AntigravitySDKProvider)
     let activeProviderKind = task.provider_kind || "AntigravitySDKProvider";
-    let activeModel = task.selected_model || (activeProviderKind === "AntigravitySDKProvider" ? "antigravity-agent-sdk-v1" : "gemini-2.5-pro");
+    let activeModel =
+      task.selected_model ||
+      (activeProviderKind === "AntigravitySDKProvider"
+        ? antigravityCredentials?.auth_mode === "agy_cli_session"
+          ? "agy-pro-default"
+          : "antigravity-agent-sdk-v1"
+        : "gemini-2.5-pro");
     let fallbackFromProvider = null;
     let fallbackNotice = null;
 
@@ -247,7 +253,9 @@ export async function executeWorkerTask({
     );
 
     const sessionDir = path.join(workspaceRoot, ".ag-sessions");
-    let provider = providerFactory(activeProviderKind);
+    let provider = providerFactory(activeProviderKind, {
+      authMode: antigravityCredentials?.auth_mode ?? null,
+    });
     let providerResult;
     try {
       providerResult = await provider.execute({
@@ -255,17 +263,21 @@ export async function executeWorkerTask({
         sessionDir,
         workspaceDir,
         model: activeModel,
+        existingSessionId: task.antigravity_session_id ?? null,
         instructionsText,
         messages,
         repoFiles,
         frameworkInfo,
         antigravityAuth: antigravityCredentials,
         isolatedHome,
+        secrets: secretRedactionList,
         onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
       });
     } catch (primaryError) {
       const errMsg = String(primaryError?.message ?? "");
-      const isAuthFailure = /auth|api_key|api key|401|403|expired|unauthorized|permission/i.test(errMsg);
+      const isAuthFailure =
+        primaryError?.isAuthError === true ||
+        /auth|api_key|api key|401|403|expired|unauthorized|permission|not signed in|keyring|login --status|authentication required/i.test(errMsg);
       if (isAuthFailure && activeProviderKind === "AntigravitySDKProvider") {
         await supabaseClient.emitCallback(
           {
@@ -320,6 +332,7 @@ export async function executeWorkerTask({
           task_id: taskId,
           status: "REVIEW_REQUIRED",
           last_checkpoint_stage: "WAITING_FOR_INPUT",
+          antigravity_session_id: providerResult.antigravitySessionId ?? task.antigravity_session_id ?? null,
           agent_question: {
             question: String(providerResult.agentQuestion),
             context: `Task #${task.display_number ?? ""} on ${task.feature_branch}`,

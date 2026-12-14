@@ -12,6 +12,12 @@ import {
 import { createCodingProvider } from "../src/providers/index.mjs";
 import { GeminiProvider } from "../src/providers/gemini-provider.mjs";
 import { AntigravitySDKProvider } from "../src/providers/antigravity-sdk-provider.mjs";
+import {
+  AntigravityCLIProvider,
+  buildSanitizedAgyEnv,
+  parseAgyUsageLines,
+  resolveAgyModelFlag,
+} from "../src/providers/antigravity-cli-provider.mjs";
 import { FutureManagedAntigravityProvider } from "../src/providers/future-managed-provider.mjs";
 import { detectFrameworkAndCommands, loadProjectInstructions } from "../src/project-inspector.mjs";
 import { parseUnifiedDiff, pushFeatureBranch, rollbackFeatureBranch } from "../src/git-workspace.mjs";
@@ -1173,4 +1179,158 @@ test("AntigravitySDKProvider extracts structured runner error without [AGY_EVENT
   });
   assert.equal(server.listening, false);
   assert.equal(heartbeats.includes("offline"), true);
+});
+
+test("AntigravityCLIProvider routes agy_cli_session, strips API billing env keys, continues conversations, and never falls back on auth errors", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+
+  // 1. Factory routing
+  const routed = createCodingProvider("AntigravitySDKProvider", { authMode: "agy_cli_session" });
+  assert.equal(routed instanceof AntigravityCLIProvider, true);
+  assert.equal(routed.kind, "AntigravitySDKProvider");
+  assert.equal(routed.isManagedRemoteAgentsAPI, false);
+
+  // 2. Strict environment sanitization (zero Vertex/Gemini billing keys leaked)
+  const sanitized = buildSanitizedAgyEnv({
+    PATH: "/usr/bin",
+    GEMINI_API_KEY: "AIzaShouldStrip",
+    ANTIGRAVITY_API_KEY: "AQ.ShouldStrip",
+    GOOGLE_APPLICATION_CREDENTIALS: "/tmp/sa.json",
+    GOOGLE_GENAI_USE_VERTEXAI: "true",
+    GITHUB_TOKEN: "ghp_strip",
+    VERCEL_TOKEN: "vcp_strip",
+    SUPABASE_SERVICE_ROLE_KEY: "sb_strip",
+  });
+  assert.equal(sanitized.GEMINI_API_KEY, undefined);
+  assert.equal(sanitized.ANTIGRAVITY_API_KEY, undefined);
+  assert.equal(sanitized.GOOGLE_APPLICATION_CREDENTIALS, undefined);
+  assert.equal(sanitized.GOOGLE_GENAI_USE_VERTEXAI, undefined);
+  assert.equal(sanitized.GITHUB_TOKEN, undefined);
+  assert.equal(sanitized.VERCEL_TOKEN, undefined);
+  assert.equal(sanitized.SUPABASE_SERVICE_ROLE_KEY, undefined);
+  assert.equal(sanitized.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+
+  // 3. Model slug normalization avoids non-CLI legacy aliases
+  assert.equal(resolveAgyModelFlag("antigravity-agent-sdk-v1"), null);
+  assert.equal(resolveAgyModelFlag("gemini-4-hydrogen-medium"), "gemini-4-hydrogen-medium");
+
+  // 4. Genuine `agy usage` TSV parsing
+  const parsedQuota = parseAgyUsageLines(
+    "Gemini Models\tWeekly Limit Remaining\t58%\t2026-12-21T04:34:31Z\nGemini Models\tFive Hour Limit Remaining\t27%\t2026-12-14T15:27:11Z\n",
+  );
+  assert.equal(parsedQuota.length, 2);
+  assert.equal(parsedQuota[0].remaining, "58%");
+
+  // 5. Stream-JSON execution + --conversation continuation + zero billing telemetry
+  const spawnedCalls = [];
+  const fakeSpawn = (bin, args, opts) => {
+    spawnedCalls.push({ bin, args, opts });
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => {};
+    process.nextTick(() => {
+      const convId = "conv-uuid-1234";
+      child.stdout.write(
+        JSON.stringify({ event: "init", conversation_id: convId, init: { cwd: opts.cwd, permission_mode: "always-proceed" } }) + "\n",
+      );
+      child.stdout.write(
+        JSON.stringify({
+          event: "step_update",
+          step_update: {
+            conversation_id: convId,
+            step_index: 1,
+            state: "DONE",
+            step_type: "tool",
+            tool_name: "write_to_file",
+            duration_seconds: 0.12,
+            tool_info: { name: "write_to_file", parameters: { TargetFile: "counter.js" }, output: "ok" },
+          },
+        }) + "\n",
+      );
+      child.stdout.write(
+        JSON.stringify({
+          event: "result",
+          result: {
+            conversation_id: convId,
+            status: "SUCCESS",
+            response: "Created counter app and verified tests.",
+            duration_seconds: 2.1,
+            num_turns: 1,
+            usage: { input_tokens: 120, output_tokens: 45, thinking_tokens: 10, cache_read_tokens: 50, total_tokens: 165 },
+          },
+        }) + "\n",
+      );
+      child.stdout.end();
+      child.stderr.end();
+      child.emit("close", 0);
+    });
+    return child;
+  };
+
+  const cliProvider = new AntigravityCLIProvider({
+    binaryPath: "agy",
+    checkStatusBeforeRun: false,
+    queryUsageAfterRun: false,
+    spawnImpl: fakeSpawn,
+  });
+
+  const logs = [];
+  const res = await cliProvider.execute({
+    workspaceDir: os.tmpdir(),
+    model: "antigravity-agent-sdk-v1",
+    existingSessionId: "prev-conv-999",
+    messages: [
+      { sender: "user", author_label: "You", body: "Build counter" },
+      { sender: "agent", author_label: "Antigravity", body: "Built counter" },
+      { sender: "user", author_label: "You", body: "Add reset button" },
+    ],
+    repoFiles: ["package.json"],
+    frameworkInfo: { framework: "Node API" },
+    antigravityAuth: { auth_mode: "agy_cli_session", account_identity: "user@example.com" },
+    onLog: async (sev, msg, kind) => logs.push({ sev, msg, kind }),
+  });
+
+  assert.equal(spawnedCalls.length, 1);
+  assert.equal(spawnedCalls[0].args.includes("--output-format"), true);
+  assert.equal(spawnedCalls[0].args.includes("stream-json"), true);
+  assert.equal(spawnedCalls[0].args.includes("--dangerously-skip-permissions"), true);
+  assert.equal(spawnedCalls[0].args.includes("--conversation"), true);
+  assert.equal(spawnedCalls[0].args.includes("prev-conv-999"), true);
+  assert.equal(spawnedCalls[0].args.includes("--model"), false);
+  assert.equal(res.antigravitySessionId, "conv-uuid-1234");
+  assert.equal(res.usageRecord.tokens_used, 165);
+  assert.equal(res.usageRecord.estimated_cost_usd, 0);
+  assert.equal(logs.some((l) => l.kind === "tool" && l.msg.includes("write_to_file")), true);
+
+  // 6. Auth failure inside agy CLI sets isAuthError=true and blocks Gemini fallback in run-worker
+  const authFailSpawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => {};
+    process.nextTick(() => {
+      child.stdout.write(
+        JSON.stringify({ event: "result", result: { conversation_id: "", status: "ERROR", error: "authentication required" } }) + "\n",
+      );
+      child.stdout.end();
+      child.stderr.write("authentication required\n");
+      child.stderr.end();
+      child.emit("close", 1);
+    });
+    return child;
+  };
+
+  const failingCli = new AntigravityCLIProvider({
+    binaryPath: "agy",
+    checkStatusBeforeRun: false,
+    queryUsageAfterRun: false,
+    spawnImpl: authFailSpawn,
+  });
+
+  await assert.rejects(
+    () => failingCli.execute({ workspaceDir: os.tmpdir(), messages: [{ sender: "user", body: "hi" }] }),
+    (err) => err.isAuthError === true && /authentication required/i.test(err.message),
+  );
 });

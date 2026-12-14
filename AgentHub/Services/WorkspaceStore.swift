@@ -255,7 +255,7 @@ final class WorkspaceStore {
         localCloneRequests.removeAll { $0.id == requestID }
     }
 
-    func connectAntigravity(label: String, authMode: AntigravityAuthMode, secret: String) async throws {
+    func connectAntigravity(label: String, authMode: AntigravityAuthMode, secret: String, accountIdentity: String? = nil) async throws {
         guard let profileID = activeProfile?.id else {
             throw SupabaseClientError.invalidResponse
         }
@@ -264,6 +264,7 @@ final class WorkspaceStore {
             let workspace_profile_id: UUID
             let label: String
             let auth_mode: String
+            let account_identity: String?
             let credential_secret: String
         }
         struct Resp: Decodable { let account: AntigravityAccount }
@@ -273,6 +274,7 @@ final class WorkspaceStore {
                 workspace_profile_id: profileID,
                 label: label,
                 auth_mode: authMode.rawValue,
+                account_identity: accountIdentity,
                 credential_secret: secret
             )
         )

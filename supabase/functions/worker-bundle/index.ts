@@ -79,7 +79,7 @@ Deno.serve(async (req: Request) => {
   if (task.antigravity_account_id) {
     const { data: acct } = await supabase
       .from("antigravity_accounts")
-      .select("id, label, auth_mode, auth_status")
+      .select("id, label, auth_mode, account_identity, auth_status")
       .eq("id", task.antigravity_account_id)
       .single();
 
@@ -87,22 +87,34 @@ Deno.serve(async (req: Request) => {
       return errorResponse("Selected Antigravity account is disconnected or expired.", 409);
     }
 
-    const { data: cred } = await supabase
-      .from("account_credentials")
-      .select("encrypted_payload")
-      .eq("account_type", "antigravity")
-      .eq("account_id", acct.id)
-      .maybeSingle();
-    if (!cred) {
-      return errorResponse("Encrypted credentials missing for selected Antigravity account.", 409);
+    if (acct.auth_mode === "agy_cli_session") {
+      // Host-bound agy CLI OAuth session lives strictly inside the persistent worker OS keyring.
+      // Raw OAuth tokens are never extracted or stored in account_credentials.
+      antigravityCredentials = {
+        account_id: acct.id,
+        label: acct.label,
+        auth_mode: acct.auth_mode,
+        account_identity: acct.account_identity,
+        secret: null,
+      };
+    } else {
+      const { data: cred } = await supabase
+        .from("account_credentials")
+        .select("encrypted_payload")
+        .eq("account_type", "antigravity")
+        .eq("account_id", acct.id)
+        .maybeSingle();
+      if (!cred) {
+        return errorResponse("Encrypted credentials missing for selected Antigravity account.", 409);
+      }
+      const decrypted = await decryptSecretJson(String(cred.encrypted_payload));
+      antigravityCredentials = {
+        account_id: acct.id,
+        label: acct.label,
+        auth_mode: acct.auth_mode,
+        secret: decrypted.secret,
+      };
     }
-    const decrypted = await decryptSecretJson(String(cred.encrypted_payload));
-    antigravityCredentials = {
-      account_id: acct.id,
-      label: acct.label,
-      auth_mode: acct.auth_mode,
-      secret: decrypted.secret,
-    };
   }
 
   // Decrypt task-specific GitHub token if bound to a per-profile github_connections record
