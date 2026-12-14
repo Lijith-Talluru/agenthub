@@ -76,6 +76,9 @@ Deno.serve(async (req: Request) => {
   }
 
   if (body.action === "revise") {
+    if (!["REVIEW_REQUIRED", "FAILED"].includes(String(task.status))) {
+      return errorResponse(`Cannot request revision while task is in ${task.status} state.`, 409);
+    }
     const feedback = (body.feedback ?? "").trim();
     if (!feedback) {
       return errorResponse("feedback is required for revise action", 400);
@@ -104,11 +107,20 @@ Deno.serve(async (req: Request) => {
   }
 
   if (body.action === "push") {
+    if (String(task.status) !== "APPROVED") {
+      return errorResponse("Task must be APPROVED before pushing to the feature branch.", 409);
+    }
     const { error: updateErr } = await supabase
       .from("tasks")
       .update({ status: "PUSHING", progress: 0.90 })
       .eq("id", task.id);
     if (updateErr) return errorResponse(updateErr.message, 400);
+  }
+
+  if (body.action === "create_pr") {
+    if (!["PUSHING", "APPROVED"].includes(String(task.status))) {
+      return errorResponse("Task must be pushed or approved before opening a Pull Request.", 409);
+    }
   }
 
   // Dispatch external GitHub Actions Cloud Worker (Phase 3 executes inside the runner, never here).

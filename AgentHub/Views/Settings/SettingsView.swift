@@ -4,6 +4,10 @@ struct SettingsView: View {
     @Bindable var viewModel: SettingsViewModel
     @State private var showResetConfirmation = false
 
+    private var environment: AppEnvironment {
+        viewModel.environmentRef
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             AppTheme.canvasBackground.ignoresSafeArea()
@@ -53,9 +57,9 @@ struct SettingsView: View {
                     .foregroundStyle(AppTheme.textPrimary)
             }
         }
-        .confirmationDialog("Reset Phase 1 Mock Data?", isPresented: $showResetConfirmation) {
-            Button("Reset Mock Tasks & Sign Out Simulation", role: .destructive) {
-                Task { await viewModel.resetMockData() }
+        .confirmationDialog("Sign Out & Reset?", isPresented: $showResetConfirmation) {
+            Button("Sign Out & Reset Mock Data", role: .destructive) {
+                Task { await viewModel.signOutAndReset() }
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -78,7 +82,7 @@ struct SettingsView: View {
                         Text("Developer")
                             .font(.headline.weight(.bold))
                             .foregroundStyle(AppTheme.textPrimary)
-                        Text("pro.dev@swaplyone.dev")
+                        Text(viewModel.signedInEmail ?? "pro.dev@swaplyone.dev")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
@@ -98,9 +102,9 @@ struct SettingsView: View {
         SectionCard(padding: 0) {
             VStack(spacing: 0) {
                 NavigationLink {
-                    ConnectedAccountsDetailView()
+                    ConnectedAccountsDetailView(viewModel: viewModel)
                 } label: {
-                    settingsRow(title: "Connected Accounts", trailing: nil) {
+                    settingsRow(title: "Connected Accounts", trailing: viewModel.isLiveSupabaseActive ? "Live" : nil) {
                         GitHubMarkBadge(size: 24)
                     }
                 }
@@ -109,12 +113,38 @@ struct SettingsView: View {
                 Divider().padding(.leading, 54)
 
                 NavigationLink {
-                    BackendReadinessDetailView(viewModel: viewModel)
+                    NotificationPreferencesView(store: environment.notificationStore)
                 } label: {
-                    settingsRow(title: "Notifications", trailing: nil) {
+                    settingsRow(title: "Notifications", trailing: environment.notificationStore.unreadCount > 0 ? "\(environment.notificationStore.unreadCount)" : nil) {
                         Image(systemName: "bell")
                             .font(.system(size: 18))
                             .foregroundStyle(AppTheme.textPrimary)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 54)
+
+                NavigationLink {
+                    AIUsageDashboardView(environment: environment)
+                } label: {
+                    settingsRow(title: "AI Usage & Budget", trailing: "$\(String(format: "%.0f", environment.aiUsageStore.budget.monthlyLimitUSD))") {
+                        Image(systemName: "chart.bar.xaxis")
+                            .font(.system(size: 18))
+                            .foregroundStyle(AppTheme.mutedVermilion)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 54)
+
+                NavigationLink {
+                    WidgetSetupGuideView(environment: environment)
+                } label: {
+                    settingsRow(title: "Widgets & Live Activities", trailing: "9") {
+                        Image(systemName: "square.grid.2x2")
+                            .font(.system(size: 18))
+                            .foregroundStyle(AppTheme.sakuraPink)
                     }
                 }
                 .buttonStyle(.plain)
@@ -184,15 +214,24 @@ struct SettingsView: View {
 }
 
 private struct ConnectedAccountsDetailView: View {
+    @Bindable var viewModel: SettingsViewModel
+
     var body: some View {
         Form {
-            Section("GitHub App (Phase 2+)") {
-                LabeledContent("Status", value: "Mocked (4 Repositories)")
+            Section("GitHub App (Phase 2)") {
+                LabeledContent("Mode", value: viewModel.isLiveSupabaseActive ? "Live GitHub Sync" : "Mocked (4 Repositories)")
                 LabeledContent("Branch Policy", value: "Feature branches only")
                 LabeledContent("Main Auto-Merge", value: "Disabled")
+
+                Button {
+                    Task { await viewModel.syncGitHubRepositories() }
+                } label: {
+                    Label("Sync GitHub Repositories", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(viewModel.isBusy)
             }
             Section("Security Policy") {
-                Text("GitHub App installation tokens and OAuth secrets remain strictly server-side in the cloud worker.")
+                Text("GitHub App installation tokens and OAuth secrets remain strictly server-side in Supabase Edge Functions and the cloud worker.")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
             }
@@ -206,7 +245,7 @@ private struct BackendReadinessDetailView: View {
 
     var body: some View {
         Form {
-            Section("Supabase Readiness (Phase 2+)") {
+            Section("Supabase Connection (Phase 2)") {
                 TextField("https://your-project.supabase.co", text: $viewModel.settings.supabaseProjectURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -214,7 +253,47 @@ private struct BackendReadinessDetailView: View {
                 TextField("Supabase Publishable / Anon Key", text: $viewModel.settings.supabaseAnonKeyPlaceholder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                LabeledContent("Status", value: viewModel.settings.isSupabaseConfigured ? "Ready for Phase 2" : "Mock Mode")
+                LabeledContent("Mode", value: viewModel.isLiveSupabaseActive ? "Live Supabase Active" : (viewModel.settings.isSupabaseConfigured ? "Configured (Sign In Required)" : "Mock Mode"))
+            }
+
+            Section("Supabase Auth") {
+                if let email = viewModel.signedInEmail {
+                    LabeledContent("Signed In As", value: email)
+                    Button("Sign Out", role: .destructive) {
+                        Task { await viewModel.signOutAndReset() }
+                    }
+                } else {
+                    TextField("Email", text: $viewModel.authEmail)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                    SecureField("Password", text: $viewModel.authPassword)
+
+                    HStack {
+                        Button("Sign In") {
+                            Task { await viewModel.signIn() }
+                        }
+                        .disabled(!viewModel.settings.isSupabaseConfigured || viewModel.authEmail.isEmpty || viewModel.authPassword.isEmpty || viewModel.isBusy)
+
+                        Spacer()
+
+                        Button("Sign Up") {
+                            Task { await viewModel.signUp() }
+                        }
+                        .disabled(!viewModel.settings.isSupabaseConfigured || viewModel.authEmail.isEmpty || viewModel.authPassword.isEmpty || viewModel.isBusy)
+                    }
+                }
+
+                if let err = viewModel.authErrorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.danger)
+                }
+                if let msg = viewModel.statusBannerMessage {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.success)
+                }
             }
 
             Section("Worker Defaults") {

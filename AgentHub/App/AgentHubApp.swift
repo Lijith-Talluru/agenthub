@@ -21,6 +21,9 @@ struct AgentHubApp: App {
                     .zIndex(1)
                 }
             }
+            .onOpenURL { url in
+                environment.handleDeepLink(url)
+            }
         }
     }
 }

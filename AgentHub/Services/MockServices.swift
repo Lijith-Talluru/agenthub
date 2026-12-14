@@ -4,7 +4,10 @@ import Observation
 @MainActor
 @Observable
 final class MockTaskService: TaskServiceProtocol {
-    private(set) var tasks: [AgentTask]
+    private(set) var tasks: [AgentTask] {
+        didSet { onTasksChanged?(tasks) }
+    }
+    @ObservationIgnored var onTasksChanged: (([AgentTask]) -> Void)?
     @ObservationIgnored private var simulationJobs: [UUID: Task<Void, Never>] = [:]
 
     init(initialTasks: [AgentTask] = MockDataFactory.makeInitialTasks()) {

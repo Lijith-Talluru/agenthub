@@ -4,14 +4,14 @@ import Observation
 @MainActor
 @Observable
 final class ProjectsViewModel {
-    private let repositoryService: MockRepositoryService
-    private let taskService: MockTaskService
+    private let repositoryService: RepositoryStore
+    private let taskService: TaskStore
 
     var repositories: [RepositoryProject] = []
     var searchText: String = ""
     var isRefreshing = false
 
-    init(repositoryService: MockRepositoryService, taskService: MockTaskService) {
+    init(repositoryService: RepositoryStore, taskService: TaskStore) {
         self.repositoryService = repositoryService
         self.taskService = taskService
     }
@@ -45,11 +45,11 @@ final class ProjectsViewModel {
 @Observable
 final class AgentsViewModel {
     private let registry: CodingProviderRegistryProtocol
-    private let taskService: MockTaskService
+    private let taskService: TaskStore
 
     var providers: [CodingProviderProfile] = []
 
-    init(registry: CodingProviderRegistryProtocol, taskService: MockTaskService) {
+    init(registry: CodingProviderRegistryProtocol, taskService: TaskStore) {
         self.registry = registry
         self.taskService = taskService
         self.providers = registry.availableProviders()
@@ -63,14 +63,14 @@ final class AgentsViewModel {
 @MainActor
 @Observable
 final class PreviewBrowserViewModel {
-    private let taskService: MockTaskService
+    private let taskService: TaskStore
     private let previewService: PreviewServiceProtocol
     let taskID: UUID
 
     var isLiveWebMode: Bool = false
     var copiedURL: Bool = false
 
-    init(taskService: MockTaskService, previewService: PreviewServiceProtocol, taskID: UUID) {
+    init(taskService: TaskStore, previewService: PreviewServiceProtocol, taskID: UUID) {
         self.taskService = taskService
         self.previewService = previewService
         self.taskID = taskID
@@ -94,14 +94,78 @@ final class PreviewBrowserViewModel {
 final class SettingsViewModel {
     private let environment: AppEnvironment
     var statusBannerMessage: String?
+    var authErrorMessage: String?
+    var authEmail: String = ""
+    var authPassword: String = ""
+    var isBusy: Bool = false
 
     init(environment: AppEnvironment) {
         self.environment = environment
     }
 
+    var environmentRef: AppEnvironment {
+        environment
+    }
+
     var settings: BackendReadinessSettings {
         get { environment.settings }
         set { environment.settings = newValue }
+    }
+
+    var isLiveSupabaseActive: Bool {
+        environment.isLiveSupabaseActive
+    }
+
+    var signedInEmail: String? {
+        environment.supabaseClient.currentSession?.email
+    }
+
+    func signIn() async {
+        isBusy = true
+        authErrorMessage = nil
+        statusBannerMessage = nil
+        defer { isBusy = false }
+        do {
+            let session = try await environment.supabaseClient.signIn(email: authEmail, password: authPassword)
+            authPassword = ""
+            _ = try? await environment.repositoryService.fetchRepositories()
+            _ = try? await environment.taskService.fetchTasks()
+            statusBannerMessage = "Signed in as \(session.email ?? "Developer"). Live Supabase mode active."
+        } catch {
+            authErrorMessage = error.localizedDescription
+        }
+    }
+
+    func signUp() async {
+        isBusy = true
+        authErrorMessage = nil
+        statusBannerMessage = nil
+        defer { isBusy = false }
+        do {
+            let session = try await environment.supabaseClient.signUp(email: authEmail, password: authPassword)
+            authPassword = ""
+            statusBannerMessage = "Account created for \(session.email ?? "Developer")."
+        } catch {
+            authErrorMessage = error.localizedDescription
+        }
+    }
+
+    func signOutAndReset() async {
+        await environment.supabaseClient.signOut()
+        await environment.taskService.resetMockData()
+        statusBannerMessage = "Signed out of Supabase and reset to Phase 1 mock mode."
+    }
+
+    func syncGitHubRepositories() async {
+        isBusy = true
+        authErrorMessage = nil
+        defer { isBusy = false }
+        do {
+            let repos = try await environment.repositoryService.refreshRepositories()
+            statusBannerMessage = "Synced \(repos.count) repositories."
+        } catch {
+            authErrorMessage = error.localizedDescription
+        }
     }
 
     func resetMockData() async {

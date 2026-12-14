@@ -36,7 +36,7 @@ final class AgentHubTests: XCTestCase {
         XCTAssertFalse(PreviewURLValidator.isValidCloudPreviewURL(URL(string: "https://my-mac.local")!))
         XCTAssertFalse(PreviewURLValidator.isValidCloudPreviewURL(URL(string: "http://preview.example.com")!))
 
-        XCTAssertTrue(PreviewURLValidator.isValidCloudPreviewURL(URL(string: "https://rev2-storefront.agenthub-preview.example.com")!))
+        XCTAssertTrue(PreviewURLValidator.isValidCloudPreviewURL(URL(string: "https://preview.swaplyone.dev")!))
 
         let rejectedDeployment = PreviewDeployment(
             url: URL(string: "http://localhost:3000"),
@@ -72,7 +72,7 @@ final class AgentHubTests: XCTestCase {
 
         let prTask = try await service.createPullRequest(
             taskID: reviewTask.id,
-            title: "Add annual billing toggle",
+            title: "Add Google Sign-In",
             body: "Approved from AgentHub iOS"
         )
         XCTAssertEqual(prTask.status, .completed)
@@ -85,5 +85,119 @@ final class AgentHubTests: XCTestCase {
         XCTAssertTrue(defaults.supabaseProjectURL.isEmpty)
         XCTAssertTrue(defaults.supabaseAnonKeyPlaceholder.isEmpty)
         XCTAssertFalse(defaults.isSupabaseConfigured)
+    }
+
+    func testSupabasePreviewDTOEnforcesCloudHTTPSValidation() {
+        let now = Date()
+        let unsafeRow = SupabasePreviewRow(
+            id: UUID(),
+            taskID: UUID(),
+            revisionNumber: 1,
+            status: "READY",
+            previewURL: "http://localhost:3000",
+            framework: "Next.js",
+            buildCommand: "npm run build",
+            startCommand: "npm run start",
+            buildLogExcerpt: [],
+            buildErrorMessage: nil,
+            updatedAt: now,
+            expiresAt: now.addingTimeInterval(3600)
+        )
+        XCTAssertNil(unsafeRow.toDomain(repoName: "SwaplyOne").url)
+
+        let safeRow = SupabasePreviewRow(
+            id: UUID(),
+            taskID: UUID(),
+            revisionNumber: 2,
+            status: "READY",
+            previewURL: "https://preview.swaplyone.dev",
+            framework: "Next.js",
+            buildCommand: "npm run build",
+            startCommand: "npm run start",
+            buildLogExcerpt: ["Built cleanly"],
+            buildErrorMessage: nil,
+            updatedAt: now,
+            expiresAt: now.addingTimeInterval(3600)
+        )
+        XCTAssertEqual(safeRow.toDomain(repoName: "SwaplyOne").url?.absoluteString, "https://preview.swaplyone.dev")
+    }
+
+    func testAppEnvironmentDefaultsToMockModeWithoutSession() async throws {
+        let env = AppEnvironment()
+        XCTAssertFalse(env.isLiveSupabaseActive)
+        let tasks = try await env.taskService.fetchTasks()
+        XCTAssertFalse(tasks.isEmpty)
+    }
+
+    func testFailedPreviewRowPreservesBuildErrorWithoutURL() {
+        let now = Date()
+        let failedRow = SupabasePreviewRow(
+            id: UUID(),
+            taskID: UUID(),
+            revisionNumber: 1,
+            status: "FAILED",
+            previewURL: nil,
+            framework: "Vite",
+            buildCommand: "npm run build",
+            startCommand: "npm run preview",
+            buildLogExcerpt: ["error TS2345: Type mismatch"],
+            buildErrorMessage: "Vite build failed",
+            updatedAt: now,
+            expiresAt: now.addingTimeInterval(3600)
+        )
+        let domain = failedRow.toDomain(repoName: "analytics-vite")
+        XCTAssertEqual(domain.status, .failed)
+        XCTAssertNil(domain.url)
+        XCTAssertEqual(domain.buildErrorMessage, "Vite build failed")
+    }
+
+    func testDeepLinkRouterParsesEcosystemRoutes() {
+        let taskID = UUID()
+        XCTAssertEqual(AgentHubDeepLink.parse(url: URL(string: "agenthub://task/\(taskID.uuidString)")!), .task(taskID))
+        XCTAssertEqual(AgentHubDeepLink.parse(url: URL(string: "agenthub://approval/\(taskID.uuidString)")!), .approval(taskID))
+        XCTAssertEqual(AgentHubDeepLink.parse(url: URL(string: "agenthub://ai-usage")!), .aiUsage)
+        XCTAssertEqual(AgentHubDeepLink.parse(url: URL(string: "agenthub://ai-usage/budget")!), .budgetSettings)
+        XCTAssertEqual(AgentHubDeepLink.parse(url: URL(string: "agenthub://widgets")!), .widgetGallery)
+        XCTAssertEqual(AgentHubDeepLink.parse(url: URL(string: "agenthub://notifications/preferences")!), .notificationPreferences)
+        XCTAssertNil(AgentHubDeepLink.parse(url: URL(string: "https://example.com")!))
+    }
+
+    func testAIUsageNeverFabricatesUnavailableQuotaAndRespectsFallbackAndBudget() {
+        let store = AIUsageStore()
+        // Antigravity quota telemetry is unavailable -> verifiedPercentage must remain nil
+        XCTAssertEqual(store.antigravityUsage.healthState, .unavailable)
+        XCTAssertNil(store.antigravityUsage.verifiedPercentage)
+        XCTAssertEqual(store.antigravityUsage.remainingQuotaDescription, "Usage unavailable")
+
+        // Fallback disabled -> never silently switches provider
+        store.simulateGeminiQuotaExhaustion()
+        store.budget.autoFallbackEnabled = false
+        let blockedFallback = store.evaluateFallback(from: .gemini)
+        XCTAssertEqual(blockedFallback.resolved, .gemini)
+        XCTAssertNotNil(blockedFallback.notice)
+
+        // Fallback enabled -> switches cleanly with notice
+        store.budget.autoFallbackEnabled = true
+        let allowedFallback = store.evaluateFallback(from: .gemini)
+        XCTAssertEqual(allowedFallback.resolved, .antigravitySDK)
+
+        // Budget enforcement stops new tasks when limit reached
+        store.budget.monthlyLimitUSD = 10.00
+        store.budget.estimatedSpendUSD = 10.00
+        store.budget.stopNewTasksWhenReached = true
+        XCTAssertFalse(store.canStartNewTaskUnderBudget)
+    }
+
+    func testWidgetSnapshotFactoryHandlesUnavailableAndEmptyStates() {
+        let store = AIUsageStore()
+        let unavailableSnap = WidgetSnapshotFactory.buildSnapshot(tasks: [], usageStore: store, state: .unavailableUsage)
+        XCTAssertNil(unavailableSnap.geminiUsage.verifiedPercentage)
+        XCTAssertEqual(unavailableSnap.geminiUsage.healthState, .unavailable)
+
+        let emptySnap = WidgetSnapshotFactory.buildSnapshot(tasks: [], usageStore: store, state: .empty)
+        XCTAssertEqual(emptySnap.taskSummary.activeCount, 0)
+        XCTAssertTrue(emptySnap.recentActivity.isEmpty)
+        XCTAssertEqual(LiveActivityStage.from(taskStatus: .testing), .runningTests)
+        XCTAssertEqual(LiveActivityStage.from(taskStatus: .reviewRequired), .waitingForApproval)
     }
 }

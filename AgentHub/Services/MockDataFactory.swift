@@ -65,7 +65,7 @@ enum MockDataFactory {
             CodingProviderProfile(
                 kind: .gemini,
                 subtitle: "Fast & powerful server-side Gemini agent",
-                integrationBoundaryNote: "Executes inside the isolated cloud worker using server-side GEMINI_API_KEY.",
+                integrationBoundaryNote: "Executes inside the isolated cloud worker using server-side credentials.",
                 isManagedRemoteAgentsAPI: false,
                 isReadyInPhase1Mock: true,
                 capabilities: [

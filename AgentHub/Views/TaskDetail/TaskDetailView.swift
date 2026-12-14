@@ -81,6 +81,16 @@ struct TaskDetailView: View {
                 .sheet(isPresented: $viewModel.isShowingPRSheet) {
                     pullRequestSheet(task)
                 }
+                .task(id: "\(task.status.rawValue)-\(environment.isLiveSupabaseActive)") {
+                    await viewModel.refreshTask()
+                    while !Task.isCancelled,
+                          environment.isLiveSupabaseActive,
+                          viewModel.task?.status.isActiveExecution == true {
+                        try? await Task.sleep(for: .seconds(2.5))
+                        if Task.isCancelled { break }
+                        await viewModel.refreshTask()
+                    }
+                }
             } else {
                 ContentUnavailableView("Task Not Found", systemImage: "exclamationmark.triangle")
             }
@@ -391,13 +401,55 @@ struct TaskDetailView: View {
 
     private func approvalAndGitHubCard(_ task: AgentTask) -> some View {
         SectionCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 Label("Final Approval & GitHub", systemImage: "arrow.triangle.pull")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(AppTheme.textPrimary)
 
-                Text("\(task.changedFiles.count) changed files (+\(task.totalAdditions) / -\(task.totalDeletions)) · Main branch protected")
-                    .font(.caption)
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(task.changedFiles.count) modified files")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("+\(task.totalAdditions) / -\(task.totalDeletions)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(AppTheme.success)
+                    }
+                    Spacer()
+                    if let tests = task.testSummary {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("\(tests.passedCount)/\(tests.totalCount) tests")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text(tests.allChecksPassed ? "Lint & Build Passed" : "Checks Failed")
+                                .font(.caption)
+                                .foregroundStyle(tests.allChecksPassed ? AppTheme.success : AppTheme.danger)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                if !task.changedFiles.isEmpty {
+                    NavigationLink {
+                        CodeDiffView(task: task)
+                    } label: {
+                        HStack {
+                            Label("Review Full Git Diff", systemImage: "doc.text.magnifyingglass")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+
+                Text("Main branch protection active: AgentHub never merges into `\(task.baseBranch)` or deploys to production without explicit approval.")
+                    .font(.caption2)
                     .foregroundStyle(AppTheme.textSecondary)
 
                 if task.status == .approved {
@@ -405,8 +457,15 @@ struct TaskDetailView: View {
                         Task { await viewModel.approveAndPush() }
                     }
                 } else if task.status == .pushing {
-                    InkPillButton(title: "Create GitHub Pull Request", trailingSymbol: "arrow.triangle.pull") {
-                        viewModel.isShowingPRSheet = true
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let sha = task.commitSHA {
+                            Label("Pushed commit \(sha) to \(task.featureBranch)", systemImage: "checkmark.circle.fill")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AppTheme.success)
+                        }
+                        InkPillButton(title: "Create GitHub Pull Request", trailingSymbol: "arrow.triangle.pull") {
+                            viewModel.isShowingPRSheet = true
+                        }
                     }
                 } else if let prNumber = task.pullRequestNumber, let prURL = task.pullRequestURL {
                     HStack {

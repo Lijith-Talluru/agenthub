@@ -4,13 +4,13 @@ import Observation
 @MainActor
 @Observable
 final class DashboardViewModel {
-    private let taskService: MockTaskService
-    private let repositoryService: MockRepositoryService
+    private let taskService: TaskStore
+    private let repositoryService: RepositoryStore
 
     var repositories: [RepositoryProject] = []
     var isRefreshing = false
 
-    init(taskService: MockTaskService, repositoryService: MockRepositoryService) {
+    init(taskService: TaskStore, repositoryService: RepositoryStore) {
         self.taskService = taskService
         self.repositoryService = repositoryService
     }
@@ -44,11 +44,13 @@ final class DashboardViewModel {
     }
 
     func load() async {
+        _ = try? await taskService.fetchTasks()
         repositories = (try? await repositoryService.fetchRepositories()) ?? []
     }
 
     func refresh() async {
         isRefreshing = true
+        _ = try? await taskService.fetchTasks()
         repositories = (try? await repositoryService.refreshRepositories()) ?? repositories
         isRefreshing = false
     }
@@ -57,8 +59,9 @@ final class DashboardViewModel {
 @MainActor
 @Observable
 final class NewTaskViewModel {
-    private let taskService: MockTaskService
-    private let repositoryService: MockRepositoryService
+    private let taskService: TaskStore
+    private let repositoryService: RepositoryStore
+    private let aiUsageStore: AIUsageStore?
 
     var repositories: [RepositoryProject] = []
     var selectedRepository: RepositoryProject?
@@ -75,9 +78,15 @@ final class NewTaskViewModel {
         "Build a responsive dashboard KPI bar with CSV export support"
     ]
 
-    init(taskService: MockTaskService, repositoryService: MockRepositoryService, defaultProvider: CodingProviderKind = .gemini) {
+    init(
+        taskService: TaskStore,
+        repositoryService: RepositoryStore,
+        defaultProvider: CodingProviderKind = .gemini,
+        aiUsageStore: AIUsageStore? = nil
+    ) {
         self.taskService = taskService
         self.repositoryService = repositoryService
+        self.aiUsageStore = aiUsageStore
         self.selectedProvider = defaultProvider.isSelectableForNewTasks ? defaultProvider : .gemini
         self.selectedModel = self.selectedProvider.defaultModel
     }
@@ -119,6 +128,21 @@ final class NewTaskViewModel {
             return nil
         }
 
+        if let aiUsageStore {
+            if !aiUsageStore.canStartNewTaskUnderBudget {
+                errorMessage = "Monthly AI budget reached ($\(String(format: "%.2f", aiUsageStore.budget.monthlyLimitUSD))). Adjust Budget Settings to submit new tasks."
+                return nil
+            }
+            let fallback = aiUsageStore.evaluateFallback(from: selectedProvider)
+            if fallback.resolved != selectedProvider {
+                selectedProvider = fallback.resolved
+                selectedModel = fallback.resolved.defaultModel
+            } else if let notice = fallback.notice {
+                errorMessage = notice
+                return nil
+            }
+        }
+
         isSubmitting = true
         errorMessage = nil
         defer { isSubmitting = false }
@@ -145,13 +169,13 @@ final class NewTaskViewModel {
 @MainActor
 @Observable
 final class TaskHistoryViewModel {
-    private let taskService: MockTaskService
+    private let taskService: TaskStore
 
     var searchQuery: String = ""
     var selectedStatusFilter: TaskStatus? = nil
     var selectedRepositoryName: String? = nil
 
-    init(taskService: MockTaskService) {
+    init(taskService: TaskStore) {
         self.taskService = taskService
     }
 
@@ -180,7 +204,7 @@ final class TaskHistoryViewModel {
 @MainActor
 @Observable
 final class TaskDetailViewModel {
-    private let taskService: MockTaskService
+    private let taskService: TaskStore
     let taskID: UUID
 
     var revisionInputText: String = ""
@@ -191,13 +215,17 @@ final class TaskDetailViewModel {
     var isPerformingAction = false
     var actionError: String?
 
-    init(taskService: MockTaskService, taskID: UUID) {
+    init(taskService: TaskStore, taskID: UUID) {
         self.taskService = taskService
         self.taskID = taskID
     }
 
     var task: AgentTask? {
         taskService.tasks.first(where: { $0.id == taskID })
+    }
+
+    func refreshTask() async {
+        _ = try? await taskService.fetchTask(id: taskID)
     }
 
     func sendRevisionFeedback() async {

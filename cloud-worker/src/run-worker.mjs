@@ -1,0 +1,338 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createCodingProvider } from "./providers/index.mjs";
+import {
+  applyEditsSafely,
+  detectFrameworkAndCommands,
+  listRepoFiles,
+  loadProjectInstructions,
+} from "./project-inspector.mjs";
+import {
+  collectWorkingTreeChanges,
+  commitWorkingTree,
+  prepareIsolatedWorkspace,
+  pushFeatureBranch,
+} from "./git-workspace.mjs";
+import { createGitHubPullRequest, mintGitHubInstallationToken } from "./github-app.mjs";
+import { runVerificationPipeline } from "./command-runner.mjs";
+import { publishPreviewBuild } from "./preview-publisher.mjs";
+import { SupabaseWorkerClient } from "./supabase-client.mjs";
+
+export async function executeWorkerTask({
+  taskId,
+  action = "start",
+  prTitle = null,
+  prBody = null,
+  workspaceRoot = process.env.AGENTHUB_WORKSPACE_ROOT || path.join(os.tmpdir(), "agenthub-workspaces"),
+  supabaseClient = new SupabaseWorkerClient(),
+  providerFactory = createCodingProvider,
+  mintTokenFn = mintGitHubInstallationToken,
+  createPrFn = createGitHubPullRequest,
+  verifyFn = runVerificationPipeline,
+  previewFn = publishPreviewBuild,
+  workspaceOps = {
+    prepareIsolatedWorkspace,
+    collectWorkingTreeChanges,
+    commitWorkingTree,
+    pushFeatureBranch,
+  },
+} = {}) {
+  if (!taskId) {
+    throw new Error("AGENTHUB_TASK_ID is required.");
+  }
+
+  const secretRedactionList = [];
+  let workspaceDir = null;
+
+  const log = async (stage, severity, message) => {
+    await supabaseClient.emitCallback(
+      {
+        task_id: taskId,
+        logs: [{ stage, severity, message }],
+      },
+      secretRedactionList,
+    );
+  };
+
+  const abortIfCancelled = async () => {
+    if (await supabaseClient.isCancellationRequested(taskId)) {
+      await supabaseClient.emitCallback(
+        {
+          task_id: taskId,
+          status: "CANCELLED",
+          logs: [{ stage: "CANCELLED", severity: "WARN", message: "Worker stopped due to user cancellation." }],
+        },
+        secretRedactionList,
+      );
+      return true;
+    }
+    return false;
+  };
+
+  try {
+    // 1. Receive task securely
+    const bundle = await supabaseClient.fetchTaskBundle(taskId);
+    const { task, repository, installation, messages } = bundle;
+
+    if (await abortIfCancelled()) return { status: "CANCELLED" };
+
+    // 2. Mint short-lived least-privilege GitHub token (when installation exists)
+    let accessToken = null;
+    if (installation?.github_installation_id) {
+      accessToken = await mintTokenFn({ installationId: installation.github_installation_id });
+      if (accessToken) secretRedactionList.push(accessToken);
+    }
+
+    const cloneUrl = repository.clone_url ?? `https://github.com/${repository.owner}/${repository.name}.git`;
+
+    await supabaseClient.emitCallback(
+      {
+        task_id: taskId,
+        status: "STARTING",
+        progress: 0.12,
+        logs: [{ stage: "STARTING", severity: "STEP", message: `Worker started (${action}) in isolated environment.` }],
+      },
+      secretRedactionList,
+    );
+
+    if (await abortIfCancelled()) return { status: "CANCELLED" };
+
+    // 3. Clone & prepare isolated workspace + feature branch
+    await supabaseClient.emitCallback(
+      {
+        task_id: taskId,
+        status: "CLONING",
+        progress: 0.24,
+        logs: [{ stage: "CLONING", severity: "STEP", message: `Preparing ${task.repository_name} on branch ${task.feature_branch}` }],
+      },
+      secretRedactionList,
+    );
+
+    const isRevisionOrPush = action === "revise" || action === "push" || action === "create_pr";
+    const prep = await workspaceOps.prepareIsolatedWorkspace({
+      workspaceRoot,
+      taskId,
+      cloneUrl,
+      baseBranch: task.base_branch,
+      featureBranch: task.feature_branch,
+      isRevision: isRevisionOrPush,
+      accessToken,
+    });
+    workspaceDir = prep.workspaceDir;
+
+    // Handle Push & PR creation actions explicitly
+    if (action === "push") {
+      await supabaseClient.emitCallback({ task_id: taskId, status: "PUSHING", progress: 0.90 }, secretRedactionList);
+      const pushRes = await workspaceOps.pushFeatureBranch({
+        workspaceDir,
+        cloneUrl,
+        featureBranch: task.feature_branch,
+        baseBranch: task.base_branch,
+        accessToken,
+      });
+      await supabaseClient.emitCallback(
+        {
+          task_id: taskId,
+          status: "PUSHING",
+          progress: 0.95,
+          commit_sha: pushRes.commitSha,
+          logs: [{ stage: "PUSHING", severity: "PASS", message: `Pushed ${pushRes.commitSha} to ${task.feature_branch}. Main branch untouched.` }],
+        },
+        secretRedactionList,
+      );
+      return { status: "PUSHING", commitSha: pushRes.commitSha };
+    }
+
+    if (action === "create_pr") {
+      if (!accessToken) throw new Error("GitHub App installation token is required to create a PR.");
+      const pr = await createPrFn({
+        owner: repository.owner,
+        repo: repository.name,
+        head: task.feature_branch,
+        base: task.base_branch,
+        title: prTitle || task.title,
+        body: prBody || `Automated PR created by AgentHub (${task.provider_kind}).`,
+        token: accessToken,
+      });
+      await supabaseClient.emitCallback(
+        {
+          task_id: taskId,
+          status: "PR_CREATED",
+          progress: 0.98,
+          pull_request_number: pr.number,
+          pull_request_url: pr.html_url,
+          logs: [{ stage: "PR_CREATED", severity: "PASS", message: `Created GitHub PR #${pr.number}` }],
+        },
+        secretRedactionList,
+      );
+      await supabaseClient.emitCallback(
+        {
+          task_id: taskId,
+          status: "COMPLETED",
+          progress: 1.0,
+        },
+        secretRedactionList,
+      );
+      return { status: "COMPLETED", pr };
+    }
+
+    if (await abortIfCancelled()) return { status: "CANCELLED" };
+
+    // 4. Load project instructions, repo file list, and framework detection
+    const [repoFiles, instructionsText, frameworkInfo] = await Promise.all([
+      listRepoFiles(workspaceDir),
+      loadProjectInstructions(workspaceDir),
+      detectFrameworkAndCommands(workspaceDir),
+    ]);
+
+    // 5. Execute selected AI coding provider
+    await supabaseClient.emitCallback(
+      {
+        task_id: taskId,
+        status: "CODING",
+        progress: 0.42,
+        logs: [{ stage: "CODING", severity: "STEP", message: `Running ${task.provider_kind} (${task.selected_model})` }],
+      },
+      secretRedactionList,
+    );
+
+    const provider = providerFactory(task.provider_kind);
+    const providerResult = await provider.execute({
+      workspaceDir,
+      model: task.selected_model,
+      instructionsText,
+      messages,
+      repoFiles,
+      frameworkInfo,
+      onLog: async (severity, msg) => log("CODING", severity, msg),
+    });
+
+    if (await abortIfCancelled()) return { status: "CANCELLED" };
+
+    // 6. Inspect & apply file edits safely inside workspace (diff against mergeBaseSha for full cumulative branch diff)
+    const applied = await applyEditsSafely(workspaceDir, providerResult.edits);
+    const summariesByPath = Object.fromEntries(applied.map((a) => [a.path, a.summary]));
+    const diffBase = prep.mergeBaseSha ?? prep.baseSha;
+    const changedFiles = await workspaceOps.collectWorkingTreeChanges(workspaceDir, diffBase, summariesByPath);
+
+    // 7 & 8. Install dependencies + run lint, build, and automated tests
+    await supabaseClient.emitCallback(
+      {
+        task_id: taskId,
+        status: "TESTING",
+        progress: 0.62,
+        changed_files: changedFiles,
+        logs: [{ stage: "TESTING", severity: "STEP", message: `Detected ${frameworkInfo.framework}. Running verification checks.` }],
+      },
+      secretRedactionList,
+    );
+
+    const testSummary = await verifyFn(workspaceDir, frameworkInfo, {
+      onLog: async (severity, msg) => log("TESTING", severity, msg),
+      secrets: secretRedactionList,
+    });
+
+    // 10a. Commit changes locally on feature branch (and push feature branch if token present for revision persistence)
+    const commitRes = await workspaceOps.commitWorkingTree(
+      workspaceDir,
+      `agenthub: ${task.title} (rev ${task.revision_count ?? 1})`,
+    );
+    if (accessToken && commitRes.committed) {
+      await workspaceOps.pushFeatureBranch({
+        workspaceDir,
+        cloneUrl,
+        featureBranch: task.feature_branch,
+        baseBranch: task.base_branch,
+        accessToken,
+      });
+    }
+
+    // 9 & 10b. Publish preview (or report build failure cleanly)
+    await supabaseClient.emitCallback(
+      {
+        task_id: taskId,
+        status: "BUILDING_PREVIEW",
+        progress: 0.72,
+        commit_sha: commitRes.commitSha,
+        test_summary: testSummary,
+        logs: [{ stage: "BUILDING_PREVIEW", severity: "STEP", message: "Publishing preview deployment..." }],
+      },
+      secretRedactionList,
+    );
+
+    const preview = await previewFn({
+      workspaceDir,
+      task,
+      frameworkInfo,
+      buildPassed: testSummary.build_passed,
+      failureOutput: testSummary.failureOutput,
+    });
+
+    if (preview.status === "FAILED" || !testSummary.build_passed) {
+      await supabaseClient.emitCallback(
+        {
+          task_id: taskId,
+          status: "FAILED",
+          progress: 0.72,
+          preview,
+          error_message: preview.build_error_message ?? "Automated build or test check failed.",
+          logs: [{ stage: "FAILED", severity: "ERR", message: preview.build_error_message ?? "Build failed." }],
+        },
+        secretRedactionList,
+      );
+      return { status: "FAILED", preview, testSummary };
+    }
+
+    // 11. Move to REVIEW_REQUIRED (worker-callback automatically inserts the review prompt message)
+    await supabaseClient.emitCallback(
+      {
+        task_id: taskId,
+        status: "REVIEW_REQUIRED",
+        progress: 0.80,
+        preview,
+        logs: [{ stage: "REVIEW_REQUIRED", severity: "PASS", message: "Task ready for user review." }],
+      },
+      secretRedactionList,
+    );
+
+    return {
+      status: "REVIEW_REQUIRED",
+      commitSha: commitRes.commitSha,
+      changedFiles,
+      testSummary,
+      preview,
+    };
+  } catch (error) {
+    await supabaseClient.emitCallback(
+      {
+        task_id: taskId,
+        status: "FAILED",
+        error_message: error.message,
+        logs: [{ stage: "FAILED", severity: "ERR", message: error.message }],
+      },
+      secretRedactionList,
+    ).catch(() => {});
+    throw error;
+  } finally {
+    if (workspaceDir) {
+      await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const taskId = process.env.AGENTHUB_TASK_ID;
+  const action = process.env.AGENTHUB_ACTION || "start";
+  const prTitle = process.env.AGENTHUB_PR_TITLE || null;
+  const prBody = process.env.AGENTHUB_PR_BODY || null;
+
+  executeWorkerTask({ taskId, action, prTitle, prBody })
+    .then((res) => {
+      console.log(JSON.stringify({ ok: true, status: res.status }));
+    })
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+}

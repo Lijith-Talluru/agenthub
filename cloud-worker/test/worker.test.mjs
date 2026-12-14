@@ -1,0 +1,560 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  isValidCloudPreviewUrl,
+  redactSecrets,
+  resolveInsideWorkspace,
+  signCallbackPayload,
+} from "../src/security.mjs";
+import { createCodingProvider } from "../src/providers/index.mjs";
+import { GeminiProvider } from "../src/providers/gemini-provider.mjs";
+import { AntigravitySDKProvider } from "../src/providers/antigravity-sdk-provider.mjs";
+import { FutureManagedAntigravityProvider } from "../src/providers/future-managed-provider.mjs";
+import { detectFrameworkAndCommands, loadProjectInstructions } from "../src/project-inspector.mjs";
+import { parseUnifiedDiff, pushFeatureBranch } from "../src/git-workspace.mjs";
+import { executeWorkerTask } from "../src/run-worker.mjs";
+import {
+  collectPreviewSourceFiles,
+  deployVercelPreview,
+  shouldExcludeFromPreviewUpload,
+} from "../src/vercel-preview.mjs";
+import { publishPreviewBuild } from "../src/preview-publisher.mjs";
+import { cleanupExpiredPreviews } from "../src/preview-cleanup.mjs";
+
+test("security helpers redact secrets, sign HMAC, validate preview URLs, and block path traversal", () => {
+  const redacted = redactSecrets("Token ghp_secret1234567890 and key AIzaSyAbCdEfGhIjKlMnOpQrStUvWx", ["my-secret-value"]);
+  assert.equal(redacted.includes("ghp_secret1234567890"), false);
+  assert.equal(redacted.includes("AIzaSyAbCdEfGhIjKlMnOpQrStUvWx"), false);
+
+  const sig = signCallbackPayload("supersecret", '{"ok":true}');
+  assert.match(sig, /^sha256=[0-9a-f]{64}$/);
+
+  assert.equal(isValidCloudPreviewUrl("https://preview.swaplyone.dev"), true);
+  assert.equal(isValidCloudPreviewUrl("http://localhost:3000"), false);
+  assert.equal(isValidCloudPreviewUrl("https://localhost:3000"), false);
+  assert.equal(isValidCloudPreviewUrl("https://127.0.0.1:5173"), false);
+  assert.equal(isValidCloudPreviewUrl("https://devbox.local"), false);
+
+  const root = path.join(os.tmpdir(), "ws-root");
+  assert.equal(
+    resolveInsideWorkspace(root, "src/App.tsx"),
+    path.resolve(root, "src/App.tsx"),
+  );
+  assert.throws(() => resolveInsideWorkspace(root, "../outside.txt"), /Path traversal/);
+  assert.throws(() => resolveInsideWorkspace(root, ".git/config"), /\.git internals/);
+});
+
+test("provider abstraction separates GeminiProvider, AntigravitySDKProvider, and FutureManagedAntigravityProvider", async () => {
+  const gemini = new GeminiProvider({
+    apiKey: "fake-gemini-key",
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      summary: "Updated LoginView",
+                      edits: [{ path: "src/Login.tsx", action: "write", content: "export const x = 1;", summary: "Added x" }],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+  });
+  assert.equal(gemini.kind, "GeminiProvider");
+  assert.equal(gemini.isManagedRemoteAgentsAPI, false);
+
+  const geminiResult = await gemini.execute({
+    workspaceDir: "/tmp/ws",
+    model: "gemini-2.5-pro",
+    instructionsText: "Follow strict TS",
+    messages: [{ sender: "user", author_label: "You", body: "Add login" }],
+    repoFiles: ["package.json"],
+    frameworkInfo: { framework: "Next.js" },
+  });
+  assert.equal(geminiResult.edits.length, 1);
+
+  const agSdk = new AntigravitySDKProvider({
+    sdkEndpoint: "https://sdk-runtime.internal/run",
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ summary: "SDK edit", edits: [] }), { status: 200 }),
+  });
+  assert.equal(agSdk.kind, "AntigravitySDKProvider");
+  assert.equal(agSdk.isManagedRemoteAgentsAPI, false);
+  const sdkRes = await agSdk.execute({
+    workspaceDir: "/tmp/ws",
+    model: "antigravity-agent-sdk-v1",
+    instructionsText: "",
+    messages: [],
+    repoFiles: [],
+  });
+  assert.equal(sdkRes.summary, "SDK edit");
+
+  const futureManaged = createCodingProvider("FutureManagedAntigravityProvider");
+  assert.ok(futureManaged instanceof FutureManagedAntigravityProvider);
+  assert.equal(futureManaged.isManagedRemoteAgentsAPI, true);
+  await assert.rejects(() => futureManaged.execute({}), /separate from AntigravitySDKProvider/);
+});
+
+test("framework detection and instruction loading inspect Next.js and Vite projects", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-inspect-"));
+  try {
+    await fs.writeFile(path.join(tmpDir, "AGENTS.md"), "Always run tests.", "utf8");
+    await fs.writeFile(path.join(tmpDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'", "utf8");
+    await fs.writeFile(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({
+        dependencies: { next: "15.0.0", react: "19.0.0" },
+        scripts: { lint: "eslint .", test: "vitest", build: "next build" },
+      }),
+      "utf8",
+    );
+
+    const instructions = await loadProjectInstructions(tmpDir);
+    assert.match(instructions, /Always run tests/);
+
+    const fw = await detectFrameworkAndCommands(tmpDir);
+    assert.equal(fw.framework, "Next.js");
+    assert.equal(fw.packageManager, "pnpm");
+    assert.equal(fw.installCommand, "pnpm install --frozen-lockfile");
+    assert.equal(fw.buildCommand, "pnpm build");
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("pushFeatureBranch blocks pushing protected branches", async () => {
+  await assert.rejects(
+    () => pushFeatureBranch({ workspaceDir: ".", cloneUrl: "https://example.com/a/b.git", featureBranch: "main", baseBranch: "main" }),
+    /Safety guard/,
+  );
+  await assert.rejects(
+    () => pushFeatureBranch({ workspaceDir: ".", cloneUrl: "https://example.com/a/b.git", featureBranch: "master", baseBranch: "main" }),
+    /Safety guard/,
+  );
+});
+
+test("parseUnifiedDiff extracts Added, Modified, Deleted files and line numbers", () => {
+  const sampleDiff = [
+    "diff --git a/src/LoginView.tsx b/src/LoginView.tsx",
+    "index 1111111..2222222 100644",
+    "--- a/src/LoginView.tsx",
+    "+++ b/src/LoginView.tsx",
+    "@@ -24,2 +24,3 @@",
+    " const x = 1;",
+    "-const btn = 'Login';",
+    "+const btn = 'Sign in with Google';",
+    "diff --git a/src/auth.ts b/src/auth.ts",
+    "new file mode 100644",
+    "index 0000000..3333333",
+    "--- /dev/null",
+    "+++ b/src/auth.ts",
+    "@@ -0,0 +1,1 @@",
+    "+export const auth = true;",
+  ].join("\n");
+
+  const parsed = parseUnifiedDiff(sampleDiff, { "src/LoginView.tsx": "Updated LoginView button" });
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].kind, "Modified");
+  assert.equal(parsed[0].additions, 1);
+  assert.equal(parsed[0].deletions, 1);
+  assert.equal(parsed[0].summary, "Updated LoginView button");
+  assert.equal(parsed[1].kind, "Added");
+  assert.equal(parsed[1].additions, 1);
+});
+
+test("executeWorkerTask runs isolated start, revise, push, create_pr, and cancellation end-to-end", async () => {
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-e2e-"));
+  const workspaceRoot = path.join(sandbox, "workspaces");
+
+  try {
+    const callbacks = [];
+    let cancelledFlag = false;
+    let pushedBranches = [];
+
+    const fakeSupabase = {
+      async fetchTaskBundle(taskId) {
+        return {
+          task: {
+            id: taskId,
+            title: "Redesign login",
+            repository_name: "swaply-team/SwaplyOne",
+            base_branch: "main",
+            feature_branch: "agenthub/login-google",
+            provider_kind: "GeminiProvider",
+            selected_model: "gemini-2.5-pro",
+            revision_count: 1,
+          },
+          repository: {
+            owner: "swaply-team",
+            name: "SwaplyOne",
+            clone_url: "https://github.com/swaply-team/SwaplyOne.git",
+          },
+          installation: null,
+          messages: [{ sender: "user", author_label: "You", body: "Add Google Sign-In button" }],
+        };
+      },
+      async isCancellationRequested() {
+        return cancelledFlag;
+      },
+      async emitCallback(payload) {
+        callbacks.push(payload);
+        return { ok: true };
+      },
+    };
+
+    const fakeWorkspaceOps = {
+      async prepareIsolatedWorkspace({ workspaceRoot: root, taskId }) {
+        const dir = path.join(root, taskId);
+        await fs.mkdir(path.join(dir, "src"), { recursive: true });
+        await fs.writeFile(path.join(dir, "AGENTS.md"), "Use clean components.", "utf8");
+        await fs.writeFile(
+          path.join(dir, "package.json"),
+          JSON.stringify({
+            name: "swaply-one",
+            dependencies: { next: "15.0.0" },
+            scripts: { build: "next build", test: "vitest" },
+          }),
+          "utf8",
+        );
+        await fs.writeFile(path.join(dir, "src", "LoginView.tsx"), "export const label = 'Login';\n", "utf8");
+        return { workspaceDir: dir, baseSha: "abc1234", checkedOutExisting: false };
+      },
+      async collectWorkingTreeChanges(dir, _baseSha, summariesByPath) {
+        const updated = await fs.readFile(path.join(dir, "src", "LoginView.tsx"), "utf8");
+        assert.match(updated, /Sign in with Google/);
+        return [
+          {
+            path: "src/LoginView.tsx",
+            kind: "Modified",
+            additions: 2,
+            deletions: 1,
+            summary: summariesByPath["src/LoginView.tsx"],
+            diff_lines: [],
+          },
+          {
+            path: "src/auth.ts",
+            kind: "Added",
+            additions: 1,
+            deletions: 0,
+            summary: summariesByPath["src/auth.ts"],
+            diff_lines: [],
+          },
+        ];
+      },
+      async commitWorkingTree() {
+        return { committed: true, commitSha: "9f8e7d6" };
+      },
+      async pushFeatureBranch({ featureBranch, baseBranch }) {
+        if (featureBranch === baseBranch || featureBranch === "main") {
+          throw new Error("Safety guard triggered");
+        }
+        pushedBranches.push(featureBranch);
+        return { pushed: true, commitSha: "9f8e7d6" };
+      },
+    };
+
+    const fakeProviderFactory = () => ({
+      async execute() {
+        return {
+          summary: "Added Google button",
+          edits: [
+            {
+              path: "src/LoginView.tsx",
+              action: "write",
+              content: "import { GoogleSignIn } from './auth';\nexport const label = 'Sign in with Google';\n",
+              summary: "Updated LoginView button",
+            },
+            {
+              path: "src/auth.ts",
+              action: "write",
+              content: "export const GoogleSignIn = () => true;\n",
+              summary: "Added GoogleSignIn helper",
+            },
+          ],
+        };
+      },
+    });
+
+    const result = await executeWorkerTask({
+      taskId: "task-1042",
+      action: "start",
+      workspaceRoot,
+      supabaseClient: fakeSupabase,
+      providerFactory: fakeProviderFactory,
+      workspaceOps: fakeWorkspaceOps,
+      verifyFn: async () => ({
+        total_count: 2,
+        passed_count: 2,
+        failed_count: 0,
+        lint_passed: true,
+        build_passed: true,
+        command: "npm test && npm run build",
+        duration_seconds: 0.4,
+        cases: [],
+      }),
+      previewFn: async ({ frameworkInfo }) => ({
+        status: "READY",
+        url: "https://preview.swaplyone.dev",
+        framework: frameworkInfo.framework,
+        build_command: frameworkInfo.buildCommand,
+        start_command: frameworkInfo.startCommand,
+        build_log_excerpt: ["Published preview"],
+        build_error_message: null,
+      }),
+    });
+
+    assert.equal(result.status, "REVIEW_REQUIRED");
+    assert.equal(result.changedFiles.length, 2);
+    assert.equal(result.preview.url, "https://preview.swaplyone.dev");
+
+    const statuses = callbacks.map((c) => c.status).filter(Boolean);
+    assert.deepEqual(statuses, [
+      "STARTING",
+      "CLONING",
+      "CODING",
+      "TESTING",
+      "BUILDING_PREVIEW",
+      "REVIEW_REQUIRED",
+    ]);
+
+    // Isolated workspace must be cleaned up automatically after exit
+    await assert.rejects(() => fs.access(path.join(workspaceRoot, "task-1042")));
+
+    // Test push + PR creation without merging main
+    const pushRes = await executeWorkerTask({
+      taskId: "task-1042",
+      action: "push",
+      workspaceRoot,
+      supabaseClient: fakeSupabase,
+      workspaceOps: fakeWorkspaceOps,
+    });
+    assert.equal(pushRes.status, "PUSHING");
+    assert.deepEqual(pushedBranches, ["agenthub/login-google"]);
+
+    const prRes = await executeWorkerTask({
+      taskId: "task-1042",
+      action: "create_pr",
+      prTitle: "Add Google Sign-In",
+      workspaceRoot,
+      workspaceOps: fakeWorkspaceOps,
+      supabaseClient: {
+        ...fakeSupabase,
+        async fetchTaskBundle(id) {
+          const b = await fakeSupabase.fetchTaskBundle(id);
+          b.installation = { github_installation_id: 999 };
+          return b;
+        },
+      },
+      mintTokenFn: async () => "ghs_test_installation_token",
+      createPrFn: async ({ head, base }) => {
+        assert.equal(head, "agenthub/login-google");
+        assert.equal(base, "main");
+        return { number: 42, html_url: "https://github.com/swaply-team/SwaplyOne/pull/42" };
+      },
+    });
+    assert.equal(prRes.status, "COMPLETED");
+    assert.equal(prRes.pr.number, 42);
+
+    // Test cancellation stops before cloning
+    callbacks.length = 0;
+    cancelledFlag = true;
+    const cancelRes = await executeWorkerTask({
+      taskId: "task-1042",
+      action: "start",
+      workspaceRoot,
+      supabaseClient: fakeSupabase,
+      workspaceOps: fakeWorkspaceOps,
+    });
+    assert.equal(cancelRes.status, "CANCELLED");
+    assert.equal(callbacks.at(-1).status, "CANCELLED");
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("Vercel preview deployer excludes secrets, deploys preview-only, and enforces HTTPS", async () => {
+  assert.equal(shouldExcludeFromPreviewUpload(".env"), true);
+  assert.equal(shouldExcludeFromPreviewUpload(".env.local"), true);
+  assert.equal(shouldExcludeFromPreviewUpload(".git/config"), true);
+  assert.equal(shouldExcludeFromPreviewUpload("node_modules/react/index.js"), true);
+  assert.equal(shouldExcludeFromPreviewUpload("certs/app.pem"), true);
+  assert.equal(shouldExcludeFromPreviewUpload("src/App.tsx"), false);
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-vercel-"));
+  try {
+    await fs.mkdir(path.join(tmpDir, "src"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, ".env.local"), "SECRET_KEY=topsecret", "utf8");
+    await fs.writeFile(path.join(tmpDir, "src", "index.tsx"), "export const ok = true;", "utf8");
+
+    const files = await collectPreviewSourceFiles(tmpDir);
+    assert.equal(files.length, 1);
+    assert.equal(files[0].file, "src/index.tsx");
+
+    let pollCount = 0;
+    const preview = await deployVercelPreview({
+      workspaceDir: tmpDir,
+      task: { id: "t-1", repository_name: "swaply-team/SwaplyOne", feature_branch: "agenthub/ui", revision_count: 2 },
+      frameworkInfo: { framework: "Next.js", buildCommand: "npm run build", startCommand: "npm run start" },
+      vercelToken: "vercel_test_token",
+      pollIntervalMs: 5,
+      fetchImpl: async (url, init) => {
+        if (init?.method === "POST") {
+          const body = JSON.parse(init.body);
+          assert.equal(body.target, undefined); // Never production
+          assert.equal(body.files.some((f) => f.file.includes(".env")), false);
+          return new Response(JSON.stringify({ id: "dpl_123" }), { status: 200 });
+        }
+        pollCount += 1;
+        if (pollCount === 1) {
+          return new Response(JSON.stringify({ id: "dpl_123", readyState: "BUILDING" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ id: "dpl_123", readyState: "READY", url: "swaplyone-prev-abc.vercel.app" }), { status: 200 });
+      },
+    });
+
+    assert.equal(preview.status, "READY");
+    assert.equal(preview.deployment_id, "dpl_123");
+    assert.equal(preview.url, "https://swaplyone-prev-abc.vercel.app");
+
+    // Reject localhost returned by faulty webhook
+    await assert.rejects(
+      () =>
+        publishPreviewBuild({
+          task: { id: "t-1", repository_name: "r", feature_branch: "b", revision_count: 1 },
+          frameworkInfo: { framework: "Vite", buildCommand: "npm run build", startCommand: "npm run preview" },
+          buildPassed: true,
+          vercelToken: "",
+          deployWebhookUrl: "https://preview-hook.example.com/deploy",
+          fetchImpl: async () => new Response(JSON.stringify({ url: "http://localhost:3000" }), { status: 200 }),
+        }),
+      /disallowed URL/,
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("cleanupExpiredPreviews deletes expired Vercel deployments and marks cleaned_up_at", async () => {
+  const deletedIds = [];
+  const patchedIds = [];
+
+  const result = await cleanupExpiredPreviews({
+    supabaseUrl: "https://proj.supabase.co",
+    serviceRoleKey: "srv_key",
+    vercelToken: "v_tok",
+    deleteDeploymentFn: async ({ deploymentId }) => {
+      deletedIds.push(deploymentId);
+      return true;
+    },
+    fetchImpl: async (url, init) => {
+      if (init?.method === "PATCH") {
+        patchedIds.push(url);
+        return new Response("{}", { status: 200 });
+      }
+      return new Response(
+        JSON.stringify([{ id: "prev-1", deployment_id: "dpl_old_1", provider: "vercel" }]),
+        { status: 200 },
+      );
+    },
+  });
+
+  assert.equal(result.inspected, 1);
+  assert.equal(result.cleaned, 1);
+  assert.deepEqual(deletedIds, ["dpl_old_1"]);
+  assert.equal(patchedIds.length, 1);
+});
+
+test("executeWorkerTask revision round uses mergeBaseSha for cumulative diff against base branch", async () => {
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-rev-"));
+  const workspaceRoot = path.join(sandbox, "workspaces");
+  let diffBaseUsed = null;
+
+  try {
+    const result = await executeWorkerTask({
+      taskId: "task-rev-2",
+      action: "revise",
+      workspaceRoot,
+      supabaseClient: {
+        async fetchTaskBundle(id) {
+          return {
+            task: {
+              id,
+              title: "Login page redesigned",
+              repository_name: "swaply-team/SwaplyOne",
+              base_branch: "main",
+              feature_branch: "agenthub/login-google",
+              provider_kind: "GeminiProvider",
+              selected_model: "gemini-2.5-pro",
+              revision_count: 2,
+            },
+            repository: { owner: "swaply-team", name: "SwaplyOne", clone_url: "https://github.com/swaply-team/SwaplyOne.git" },
+            installation: null,
+            messages: [
+              { sender: "user", author_label: "You", body: "Add Google Sign-In" },
+              { sender: "user", author_label: "You", body: "Add dark mode" },
+            ],
+          };
+        },
+        async isCancellationRequested() { return false; },
+        async emitCallback() { return { ok: true }; },
+      },
+      providerFactory: () => ({
+        async execute() {
+          return {
+            summary: "Added dark mode",
+            edits: [{ path: "src/AuthCard.tsx", action: "write", content: "export const dark = true;", summary: "Dark mode" }],
+          };
+        },
+      }),
+      workspaceOps: {
+        async prepareIsolatedWorkspace({ workspaceRoot: root, taskId, isRevision }) {
+          assert.equal(isRevision, true);
+          const dir = path.join(root, taskId);
+          await fs.mkdir(path.join(dir, "src"), { recursive: true });
+          await fs.writeFile(path.join(dir, "package.json"), JSON.stringify({ dependencies: { next: "15.0.0" } }), "utf8");
+          return { workspaceDir: dir, baseSha: "rev1sha", mergeBaseSha: "mainsha", checkedOutExisting: true };
+        },
+        async collectWorkingTreeChanges(_dir, baseRef) {
+          diffBaseUsed = baseRef;
+          return [
+            { path: "src/LoginView.tsx", kind: "Modified", additions: 5, deletions: 1, summary: "Rev 1", diff_lines: [] },
+            { path: "src/AuthCard.tsx", kind: "Modified", additions: 3, deletions: 0, summary: "Rev 2", diff_lines: [] },
+          ];
+        },
+        async commitWorkingTree() { return { committed: true, commitSha: "rev2sha" }; },
+        async pushFeatureBranch() { return { pushed: true, commitSha: "rev2sha" }; },
+      },
+      verifyFn: async () => ({
+        total_count: 1, passed_count: 1, failed_count: 0, lint_passed: true, build_passed: true,
+        command: "npm test", duration_seconds: 0.2, cases: [],
+      }),
+      previewFn: async ({ frameworkInfo }) => ({
+        status: "READY",
+        url: "https://rev2-preview.swaplyone.dev",
+        framework: frameworkInfo.framework,
+        build_command: "npm run build",
+        start_command: "npm run start",
+        build_log_excerpt: ["Rev 2 ready"],
+        build_error_message: null,
+      }),
+    });
+
+    assert.equal(diffBaseUsed, "mainsha");
+    assert.equal(result.status, "REVIEW_REQUIRED");
+    assert.equal(result.changedFiles.length, 2);
+    assert.equal(result.preview.url, "https://rev2-preview.swaplyone.dev");
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});

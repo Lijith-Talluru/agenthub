@@ -77,10 +77,17 @@ Deno.serve(async (req: Request) => {
   }
 
   if (Array.isArray(payload.changed_files) && payload.changed_files.length > 0) {
+    const revNum = Number(task.revision_count ?? 1);
+    await supabase
+      .from("task_code_changes")
+      .delete()
+      .eq("task_id", taskId)
+      .eq("revision_number", revNum);
+
     const changeRows = payload.changed_files.map((file: Record<string, unknown>) => ({
       task_id: taskId,
       user_id: task.user_id,
-      revision_number: Number(task.revision_count ?? 1),
+      revision_number: revNum,
       file_path: String(file.path ?? ""),
       change_kind: String(file.kind ?? "Modified"),
       additions: Number(file.additions ?? 0),
@@ -123,6 +130,8 @@ Deno.serve(async (req: Request) => {
       revision_number: Number(task.revision_count ?? 1),
       status: String(prev.status ?? "READY"),
       preview_url: candidateUrl,
+      deployment_id: (prev.deployment_id as string | null) ?? null,
+      provider: String(prev.provider ?? "vercel"),
       framework: String(prev.framework ?? "Next.js"),
       build_command: String(prev.build_command ?? "npm run build"),
       start_command: String(prev.start_command ?? "npm run start"),
@@ -138,6 +147,16 @@ Deno.serve(async (req: Request) => {
       sender: "agent",
       author_label: String(task.provider_kind),
       body: REVIEW_PROMPT_MESSAGE,
+      revision_tag: Number(task.revision_count ?? 1),
+      related_preview_url: previewUrlToAttach,
+    });
+  } else if (payload.status === "PR_CREATED" && payload.pull_request_number) {
+    await supabase.from("task_messages").insert({
+      task_id: taskId,
+      user_id: task.user_id,
+      sender: "system",
+      author_label: "GitHub",
+      body: `Pull Request #${payload.pull_request_number} created against ${task.base_branch}. Merging into ${task.base_branch} requires your explicit approval.`,
       revision_tag: Number(task.revision_count ?? 1),
       related_preview_url: previewUrlToAttach,
     });

@@ -1,0 +1,94 @@
+import { isValidCloudPreviewUrl, redactSecrets, signCallbackPayload } from "./security.mjs";
+
+export class SupabaseWorkerClient {
+  constructor({
+    supabaseUrl = process.env.SUPABASE_URL,
+    serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY,
+    callbackSecret = process.env.AGENTHUB_WORKER_CALLBACK_SECRET,
+    fetchImpl = fetch,
+  } = {}) {
+    this.supabaseUrl = supabaseUrl;
+    this.serviceRoleKey = serviceRoleKey;
+    this.callbackSecret = callbackSecret;
+    this.fetchImpl = fetchImpl;
+  }
+
+  async restGet(pathAndQuery) {
+    const resp = await this.fetchImpl(`${this.supabaseUrl}/rest/v1/${pathAndQuery}`, {
+      headers: {
+        apikey: this.serviceRoleKey,
+        Authorization: `Bearer ${this.serviceRoleKey}`,
+      },
+    });
+    if (!resp.ok) {
+      throw new Error(`Supabase REST GET failed (${resp.status}): ${await resp.text()}`);
+    }
+    return resp.json();
+  }
+
+  async fetchTaskBundle(taskId) {
+    const tasks = await this.restGet(`tasks?id=eq.${encodeURIComponent(taskId)}&select=*`);
+    const task = tasks[0];
+    if (!task) throw new Error(`Task ${taskId} not found.`);
+
+    const repos = await this.restGet(`repositories?id=eq.${encodeURIComponent(task.repository_id)}&select=*`);
+    const repository = repos[0];
+    if (!repository) throw new Error(`Repository ${task.repository_id} not found.`);
+
+    let installation = null;
+    if (repository.installation_id) {
+      const insts = await this.restGet(
+        `github_installations?id=eq.${encodeURIComponent(repository.installation_id)}&select=*`,
+      );
+      installation = insts[0] ?? null;
+    }
+
+    const messages = await this.restGet(
+      `task_messages?task_id=eq.${encodeURIComponent(taskId)}&order=created_at.asc`,
+    );
+
+    return { task, repository, installation, messages };
+  }
+
+  async isCancellationRequested(taskId) {
+    const rows = await this.restGet(`tasks?id=eq.${encodeURIComponent(taskId)}&select=cancel_requested,status`);
+    const row = rows[0];
+    return Boolean(row?.cancel_requested || row?.status === "CANCELLED");
+  }
+
+  async emitCallback(payload, explicitSecrets = []) {
+    if (payload.preview?.url && !isValidCloudPreviewUrl(payload.preview.url)) {
+      throw new Error(`Refusing to report non-HTTPS or localhost preview URL: ${payload.preview.url}`);
+    }
+
+    const sanitized = {
+      ...payload,
+      logs: Array.isArray(payload.logs)
+        ? payload.logs.map((entry) => ({
+            ...entry,
+            message: redactSecrets(entry.message, explicitSecrets),
+          }))
+        : undefined,
+      error_message: payload.error_message
+        ? redactSecrets(payload.error_message, explicitSecrets)
+        : payload.error_message,
+    };
+
+    const rawBody = JSON.stringify(sanitized);
+    const signature = signCallbackPayload(this.callbackSecret, rawBody);
+
+    const resp = await this.fetchImpl(`${this.supabaseUrl}/functions/v1/worker-callback`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-AgentHub-Signature": signature,
+      },
+      body: rawBody,
+    });
+
+    if (!resp.ok) {
+      throw new Error(`worker-callback failed (${resp.status}): ${await resp.text()}`);
+    }
+    return resp.json();
+  }
+}

@@ -1,20 +1,31 @@
 import SwiftUI
 
 enum AppTheme {
+    // MARK: - Sakura Edition Official Tokens
+    static let warmIvory = Color(red: 0.980, green: 0.969, blue: 0.941)        // #FAF7F0
+    static let sakuraPink = Color(red: 0.914, green: 0.651, blue: 0.682)       // #E9A6AE
+    static let softBlush = Color(red: 0.965, green: 0.898, blue: 0.886)        // #F6E5E2
+    static let fujiBlue = Color(red: 0.663, green: 0.773, blue: 0.867)         // #A9C5DD
+    static let mutedVermilion = Color(red: 0.784, green: 0.361, blue: 0.333)   // #C85C55
+    static let inkBlack = Color(red: 0.145, green: 0.145, blue: 0.145)         // #252525
+    static let softWhite = Color.white                                         // #FFFFFF
+    static let sakuraSuccess = Color(red: 0.514, green: 0.725, blue: 0.604)    // #83B99A
+    static let sakuraAmber = Color(red: 0.906, green: 0.733, blue: 0.459)      // #E7BB75
+
     // MARK: - Japanese Minimalist Light Palette (1:1 Reference Match)
-    static let canvasBackground = Color(red: 0.980, green: 0.965, blue: 0.941) // #FAF6F0 warm washi cream
-    static let cardBackground = Color.white
+    static let canvasBackground = warmIvory
+    static let cardBackground = softWhite
     static let subtleSurface = Color(red: 0.957, green: 0.941, blue: 0.922)    // #F4F0EB
     static let hairlineBorder = Color(red: 0.925, green: 0.898, blue: 0.867)   // #ECE5DD
 
     // MARK: - Ink Typography
-    static let textPrimary = Color(red: 0.118, green: 0.125, blue: 0.141)      // #1E2024 sumi ink
+    static let textPrimary = inkBlack
     static let textSecondary = Color(red: 0.420, green: 0.431, blue: 0.459)    // #6B6E75
     static let textMuted = Color(red: 0.576, green: 0.584, blue: 0.608)        // #93959B
 
     // MARK: - Primary Dark Pill & Brand Accents
-    static let inkButton = Color(red: 0.122, green: 0.129, blue: 0.145)        // #1F2125
-    static let homeTabCoral = Color(red: 0.886, green: 0.290, blue: 0.290)     // #E24A4A
+    static let inkButton = inkBlack
+    static let homeTabCoral = mutedVermilion
     static let accent = Color(red: 0.145, green: 0.478, blue: 0.910)           // #257AE8
     static let accentSoft = Color(red: 0.922, green: 0.957, blue: 0.996)       // #EBF4FE
     static let indigo = Color(red: 0.329, green: 0.294, blue: 0.859)           // #544BDB

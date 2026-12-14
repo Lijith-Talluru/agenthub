@@ -1,0 +1,70 @@
+name: AgentHub Cloud Coding Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: "Supabase task UUID"
+        required: true
+        type: string
+      action:
+        description: "Worker action: start | revise | push | create_pr"
+        required: true
+        default: "start"
+        type: string
+      pr_title:
+        description: "Optional Pull Request title"
+        required: false
+        default: ""
+        type: string
+      pr_body:
+        description: "Optional Pull Request description"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: agenthub-task-${{ inputs.task_id }}
+  cancel-in-progress: false
+
+jobs:
+  execute-coding-task:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout worker runtime
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Execute cloud coding task
+        env:
+          AGENTHUB_TASK_ID: ${{ inputs.task_id }}
+          AGENTHUB_ACTION: ${{ inputs.action }}
+          AGENTHUB_PR_TITLE: ${{ inputs.pr_title }}
+          AGENTHUB_PR_BODY: ${{ inputs.pr_body }}
+          AGENTHUB_WORKSPACE_ROOT: /tmp/agenthub-workspaces
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          AGENTHUB_WORKER_CALLBACK_SECRET: ${{ secrets.AGENTHUB_WORKER_CALLBACK_SECRET }}
+          GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTIGRAVITY_SDK_COMMAND: ${{ secrets.ANTIGRAVITY_SDK_COMMAND }}
+          ANTIGRAVITY_SDK_ENDPOINT: ${{ secrets.ANTIGRAVITY_SDK_ENDPOINT }}
+          ANTIGRAVITY_SDK_API_KEY: ${{ secrets.ANTIGRAVITY_SDK_API_KEY }}
+          AGENTHUB_PREVIEW_DEPLOY_WEBHOOK: ${{ secrets.AGENTHUB_PREVIEW_DEPLOY_WEBHOOK }}
+          AGENTHUB_PREVIEW_DEPLOY_TOKEN: ${{ secrets.AGENTHUB_PREVIEW_DEPLOY_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+        run: node cloud-worker/src/run-worker.mjs
+
+      - name: Clean up isolated workspace
+        if: always()
+        run: rm -rf "/tmp/agenthub-workspaces/${{ inputs.task_id }}"

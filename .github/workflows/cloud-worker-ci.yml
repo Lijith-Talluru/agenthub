@@ -1,0 +1,22 @@
+name: Cloud Worker Tests
+
+on:
+  push:
+    paths:
+      - "cloud-worker/**"
+      - ".github/workflows/cloud-worker-ci.yml"
+  pull_request:
+    paths:
+      - "cloud-worker/**"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run cloud-worker test suite
+        working-directory: cloud-worker
+        run: npm test

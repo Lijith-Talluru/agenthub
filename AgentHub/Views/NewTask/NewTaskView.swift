@@ -13,7 +13,8 @@ struct NewTaskView: View {
         _viewModel = State(initialValue: NewTaskViewModel(
             taskService: environment.taskService,
             repositoryService: environment.repositoryService,
-            defaultProvider: environment.settings.defaultProvider
+            defaultProvider: environment.settings.defaultProvider,
+            aiUsageStore: environment.aiUsageStore
         ))
     }
 

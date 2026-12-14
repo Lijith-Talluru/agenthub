@@ -22,6 +22,7 @@ struct PreviewBrowserView: View {
             previewService: environment.previewService,
             taskID: taskID
         ))
+        _useLiveWKWebView = State(initialValue: environment.isLiveSupabaseActive)
     }
 
     var body: some View {
@@ -44,7 +45,9 @@ struct PreviewBrowserView: View {
 
                     ScrollView {
                         VStack(spacing: 14) {
-                            if selectedTab == .webPreview {
+                            if preview.status == .failed {
+                                buildErrorCard(preview)
+                            } else if selectedTab == .webPreview {
                                 if useLiveWKWebView, let url = preview.url, viewModel.isValidCloudURL {
                                     WebPreviewContainer(url: url, reloadToken: reloadToken)
                                         .frame(height: 410)
@@ -60,7 +63,9 @@ struct PreviewBrowserView: View {
                                 screenshotCard(task: task, preview: preview)
                             }
 
-                            if task.status == .reviewRequired {
+                            previewMetadataCard(preview)
+
+                            if task.status == .reviewRequired || preview.status == .failed {
                                 reviewBar(task)
                             }
                         }
@@ -238,6 +243,51 @@ struct PreviewBrowserView: View {
                 .strokeBorder(AppTheme.hairlineBorder, lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.06), radius: 14, x: 0, y: 6)
+    }
+
+    private func buildErrorCard(_ preview: PreviewDeployment) -> some View {
+        SectionCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Preview Deployment Failed", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.danger)
+
+                if let error = preview.buildErrorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.dangerSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                if !preview.buildLogExcerpt.isEmpty {
+                    ForEach(preview.buildLogExcerpt, id: \.self) { line in
+                        Text("• \(line)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func previewMetadataCard(_ preview: PreviewDeployment) -> some View {
+        SectionCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Framework: \(preview.framework.rawValue)")
+                    Spacer()
+                    Text("Expires \(preview.expiresAt.formatted(.relative(presentation: .named)))")
+                }
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+
+                Text("Build: \(preview.buildCommand) · Start: \(preview.startCommand)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(AppTheme.textMuted)
+            }
+        }
     }
 
     private func screenshotCard(task: AgentTask, preview: PreviewDeployment) -> some View {

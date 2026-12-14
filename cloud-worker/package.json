@@ -1,0 +1,14 @@
+{
+  "name": "agenthub-cloud-worker",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated cloud coding worker for AgentHub (Phase 3)",
+  "scripts": {
+    "start": "node src/run-worker.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

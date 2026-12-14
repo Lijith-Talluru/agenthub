@@ -9,32 +9,225 @@ enum RootTab: Hashable {
     case settings
 }
 
+/// Unified observable task coordinator that delegates to `MockTaskService` in Phase 1 simulation
+/// or `SupabaseTaskService` when Supabase is configured and the user is authenticated.
+@MainActor
+@Observable
+final class TaskStore: TaskServiceProtocol {
+    private let mockService: MockTaskService
+    private let liveService: SupabaseTaskService
+    private let isLiveProvider: () -> Bool
+
+    private(set) var tasks: [AgentTask]
+
+    init(
+        mockService: MockTaskService,
+        liveService: SupabaseTaskService,
+        isLiveProvider: @escaping () -> Bool
+    ) {
+        self.mockService = mockService
+        self.liveService = liveService
+        self.isLiveProvider = isLiveProvider
+        self.tasks = mockService.tasks
+
+        mockService.onTasksChanged = { [weak self] updated in
+            guard let self, !self.isLiveProvider() else { return }
+            self.tasks = updated
+        }
+    }
+
+    private var activeService: any TaskServiceProtocol {
+        isLiveProvider() ? liveService : mockService
+    }
+
+    func fetchTasks() async throws -> [AgentTask] {
+        let fetched = try await activeService.fetchTasks()
+        tasks = fetched
+        return fetched
+    }
+
+    func fetchTask(id: UUID) async throws -> AgentTask? {
+        let fetched = try await activeService.fetchTask(id: id)
+        if let fetched {
+            upsertLocalCache(fetched)
+        }
+        return fetched
+    }
+
+    func submitNewTask(_ submission: NewTaskSubmission) async throws -> AgentTask {
+        let created = try await activeService.submitNewTask(submission)
+        upsertLocalCache(created)
+        return created
+    }
+
+    func requestChanges(taskID: UUID, feedback: String) async throws -> AgentTask {
+        let updated = try await activeService.requestChanges(taskID: taskID, feedback: feedback)
+        upsertLocalCache(updated)
+        return updated
+    }
+
+    func approveVersion(taskID: UUID) async throws -> AgentTask {
+        let updated = try await activeService.approveVersion(taskID: taskID)
+        upsertLocalCache(updated)
+        return updated
+    }
+
+    func approveAndPush(taskID: UUID) async throws -> AgentTask {
+        let updated = try await activeService.approveAndPush(taskID: taskID)
+        upsertLocalCache(updated)
+        return updated
+    }
+
+    func createPullRequest(taskID: UUID, title: String, body: String) async throws -> AgentTask {
+        let updated = try await activeService.createPullRequest(taskID: taskID, title: title, body: body)
+        upsertLocalCache(updated)
+        return updated
+    }
+
+    func cancelTask(taskID: UUID) async throws -> AgentTask {
+        let updated = try await activeService.cancelTask(taskID: taskID)
+        upsertLocalCache(updated)
+        return updated
+    }
+
+    func resetMockData() async {
+        await mockService.resetMockData()
+        if !isLiveProvider() {
+            tasks = mockService.tasks
+        }
+    }
+
+    private func upsertLocalCache(_ task: AgentTask) {
+        if let idx = tasks.firstIndex(where: { $0.id == task.id }) {
+            tasks[idx] = task
+        } else {
+            tasks.insert(task, at: 0)
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class RepositoryStore: RepositoryServiceProtocol {
+    private let mockService: MockRepositoryService
+    private let liveService: SupabaseRepositoryService
+    private let isLiveProvider: () -> Bool
+
+    init(
+        mockService: MockRepositoryService,
+        liveService: SupabaseRepositoryService,
+        isLiveProvider: @escaping () -> Bool
+    ) {
+        self.mockService = mockService
+        self.liveService = liveService
+        self.isLiveProvider = isLiveProvider
+    }
+
+    func fetchRepositories() async throws -> [RepositoryProject] {
+        try await (isLiveProvider() ? liveService : mockService).fetchRepositories()
+    }
+
+    func refreshRepositories() async throws -> [RepositoryProject] {
+        try await (isLiveProvider() ? liveService : mockService).refreshRepositories()
+    }
+}
+
+@MainActor
+@Observable
+final class PreviewStore: PreviewServiceProtocol {
+    private let mockService: MockPreviewService
+    private let liveService: SupabasePreviewService
+    private let isLiveProvider: () -> Bool
+
+    init(
+        mockService: MockPreviewService,
+        liveService: SupabasePreviewService,
+        isLiveProvider: @escaping () -> Bool
+    ) {
+        self.mockService = mockService
+        self.liveService = liveService
+        self.isLiveProvider = isLiveProvider
+    }
+
+    func validatePreviewURL(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return PreviewURLValidator.isValidCloudPreviewURL(url)
+    }
+
+    func fetchPreviewDeployment(for taskID: UUID) async throws -> PreviewDeployment? {
+        try await (isLiveProvider() ? liveService : mockService).fetchPreviewDeployment(for: taskID)
+    }
+}
+
 @MainActor
 @Observable
 final class AppEnvironment {
-    let taskService: MockTaskService
-    let repositoryService: MockRepositoryService
+    let supabaseClient: SupabaseHTTPClient
+    let mockTaskService: MockTaskService
+    let mockRepositoryService: MockRepositoryService
+    let taskService: TaskStore
+    let repositoryService: RepositoryStore
     let providerRegistry: CodingProviderRegistryProtocol
-    let previewService: PreviewServiceProtocol
+    let previewService: PreviewStore
+    let aiUsageStore: AIUsageStore
+    let notificationStore: NotificationCenterStore
 
-    var settings: BackendReadinessSettings
+    var settings: BackendReadinessSettings {
+        didSet {
+            supabaseClient.projectURLString = settings.supabaseProjectURL
+            supabaseClient.publishableKey = settings.supabaseAnonKeyPlaceholder
+        }
+    }
+
     var selectedTab: RootTab = .dashboard
     var selectedTaskIDForNavigation: UUID?
     var preselectedRepositoryForNewTask: RepositoryProject?
     var isPresentingNewTaskModal: Bool = false
+    var activeDeepLink: AgentHubDeepLink? = nil
+
+    var isLiveSupabaseActive: Bool {
+        settings.isSupabaseConfigured && supabaseClient.currentSession != nil
+    }
 
     init(
-        taskService: MockTaskService = MockTaskService(),
-        repositoryService: MockRepositoryService = MockRepositoryService(),
+        mockTaskService: MockTaskService = MockTaskService(),
+        mockRepositoryService: MockRepositoryService = MockRepositoryService(),
         providerRegistry: CodingProviderRegistryProtocol = MockCodingProviderRegistry(),
-        previewService: PreviewServiceProtocol? = nil,
-        settings: BackendReadinessSettings = .default
+        settings: BackendReadinessSettings = .default,
+        supabaseClient: SupabaseHTTPClient = SupabaseHTTPClient(),
+        aiUsageStore: AIUsageStore = AIUsageStore(),
+        notificationStore: NotificationCenterStore = NotificationCenterStore()
     ) {
-        self.taskService = taskService
-        self.repositoryService = repositoryService
+        self.mockTaskService = mockTaskService
+        self.mockRepositoryService = mockRepositoryService
         self.providerRegistry = providerRegistry
-        self.previewService = previewService ?? MockPreviewService(taskService: taskService)
         self.settings = settings
+        self.supabaseClient = supabaseClient
+        self.aiUsageStore = aiUsageStore
+        self.notificationStore = notificationStore
+        self.supabaseClient.projectURLString = settings.supabaseProjectURL
+        self.supabaseClient.publishableKey = settings.supabaseAnonKeyPlaceholder
+
+        let liveTasks = SupabaseTaskService(client: supabaseClient)
+        let liveRepos = SupabaseRepositoryService(client: supabaseClient)
+        let livePreviews = SupabasePreviewService(client: supabaseClient)
+
+        var liveCheck: () -> Bool = { false }
+        let store = TaskStore(mockService: mockTaskService, liveService: liveTasks, isLiveProvider: { liveCheck() })
+        let repoStore = RepositoryStore(mockService: mockRepositoryService, liveService: liveRepos, isLiveProvider: { liveCheck() })
+        let prevStore = PreviewStore(
+            mockService: MockPreviewService(taskService: mockTaskService),
+            liveService: livePreviews,
+            isLiveProvider: { liveCheck() }
+        )
+
+        self.taskService = store
+        self.repositoryService = repoStore
+        self.previewService = prevStore
+
+        liveCheck = { [weak self] in
+            self?.isLiveSupabaseActive ?? false
+        }
     }
 
     func startNewTask(for repository: RepositoryProject? = nil) {
@@ -45,5 +238,20 @@ final class AppEnvironment {
     func openTask(_ taskID: UUID) {
         selectedTaskIDForNavigation = taskID
         selectedTab = .history
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard let link = AgentHubDeepLink.parse(url: url) else { return }
+        switch link {
+        case .home:
+            selectedTab = .dashboard
+        case .task(let id), .approval(let id):
+            openTask(id)
+        case .settings:
+            selectedTab = .settings
+        default:
+            selectedTab = .dashboard
+            activeDeepLink = link
+        }
     }
 }

@@ -129,9 +129,9 @@ Maintain a strict provider abstraction (`CodingProvider` protocol on iOS & worke
 
 | Phase | Scope | Status |
 |---|---|---|
-| **Phase 1** | **Native iOS App Foundation (SwiftUI, MVVM, Mock Services, All 9 Screens, Unit Tests, Xcode Project)** | **In Progress (Current)** |
-| **Phase 2** | Supabase Schema, Auth, RLS, Task Queue & GitHub App Repository Sync | Planned |
-| **Phase 3** | Cloud Worker Runner (GitHub Actions / Container) + `GeminiProvider` & `AntigravitySDKProvider` | Planned |
-| **Phase 4** | Automated Live Preview Deployment (Next.js / Vite / React) & Streaming Logs | Planned |
-| **Phase 5** | Multi-Round Iterative Revisions, Git Diff Sync & GitHub PR Creation | Planned |
-| **Phase 6** | End-to-End Hardening, Push Notifications (APNs), Retention Cleanup & Security Audit | Planned |
+| **Phase 1** | **Native iOS App Foundation (SwiftUI, MVVM, Mock Services, All 9 Screens, Unit Tests, Xcode Project)** | **Completed** |
+| **Phase 2** | **Supabase Schema, Auth, RLS, Task Queue, Edge Functions & GitHub App Repository Sync** | **Completed** |
+| **Phase 3** | **Cloud Worker Runner (GitHub Actions) + `GeminiProvider`, `AntigravitySDKProvider` & `FutureManagedAntigravityProvider`** | **Completed** |
+| **Phase 4** | **Automated Live Preview Deployment (Vercel / Webhook), Retention Cleanup & iOS Live Streaming** | **Completed** |
+| **Phase 5** | **Multi-Round Iterative Revisions, Cumulative Git Diff Sync & GitHub PR Approval Workflow** | **Completed** |
+| **Phase 6** | **End-to-End Hardening, Preview Retention Cron, State Guards & Security Audit** | **Completed** |

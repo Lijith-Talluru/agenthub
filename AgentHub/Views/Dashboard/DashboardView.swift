@@ -1,10 +1,22 @@
 import SwiftUI
 
 struct DashboardView: View {
+    enum EcosystemRoute: Hashable {
+        case notifications
+        case notificationPreferences
+        case pendingApprovals
+        case liveTasks
+        case aiUsage
+        case providerManagement
+        case budgetSettings
+        case widgetGallery
+        case agentActivity
+    }
+
     let environment: AppEnvironment
     @State private var viewModel: DashboardViewModel
     @State private var isShowingNewTask = false
-    @State private var isShowingNotifications = false
+    @State private var activeRoute: EcosystemRoute?
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -22,11 +34,12 @@ struct DashboardView: View {
                 .ignoresSafeArea(edges: .top)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
                     topBar
                     greetingBlock
                     statsRow
                     newTaskCTA
+                    ecosystemQuickStrip
                     recentActivitySection
                 }
                 .padding(.horizontal, 18)
@@ -41,8 +54,24 @@ struct DashboardView: View {
         .navigationDestination(isPresented: $isShowingNewTask) {
             NewTaskView(environment: environment)
         }
-        .sheet(isPresented: $isShowingNotifications) {
-            notificationsSheet
+        .navigationDestination(item: $activeRoute) { route in
+            destinationView(for: route)
+        }
+        .onChange(of: environment.activeDeepLink) { _, link in
+            guard let link else { return }
+            environment.activeDeepLink = nil
+            switch link {
+            case .notifications: activeRoute = .notifications
+            case .notificationPreferences: activeRoute = .notificationPreferences
+            case .pendingApprovals: activeRoute = .pendingApprovals
+            case .liveTasks: activeRoute = .liveTasks
+            case .aiUsage: activeRoute = .aiUsage
+            case .providerManagement: activeRoute = .providerManagement
+            case .budgetSettings: activeRoute = .budgetSettings
+            case .widgetGallery: activeRoute = .widgetGallery
+            case .agentActivity: activeRoute = .agentActivity
+            default: break
+            }
         }
         .task {
             await viewModel.load()
@@ -55,6 +84,22 @@ struct DashboardView: View {
                 Button("New Coding Task", systemImage: "plus.circle") {
                     isShowingNewTask = true
                 }
+                Button("Pending Approvals", systemImage: "checkmark.seal") {
+                    activeRoute = .pendingApprovals
+                }
+                Button("Active Live Tasks", systemImage: "bolt.circle") {
+                    activeRoute = .liveTasks
+                }
+                Button("AI Usage & Budget", systemImage: "chart.bar.xaxis") {
+                    activeRoute = .aiUsage
+                }
+                Button("Widgets & Lock Screen", systemImage: "square.grid.2x2") {
+                    activeRoute = .widgetGallery
+                }
+                Button("Notification Center", systemImage: "bell") {
+                    activeRoute = .notifications
+                }
+                Divider()
                 Button("Coding Agents", systemImage: "cpu") {
                     environment.selectedTab = .agents
                 }
@@ -74,14 +119,14 @@ struct DashboardView: View {
             Spacer()
 
             Button {
-                isShowingNotifications = true
+                activeRoute = .notifications
             } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "bell")
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(AppTheme.textPrimary)
                         .frame(width: 36, height: 36)
-                    if !viewModel.reviewRequiredTasks.isEmpty {
+                    if environment.notificationStore.unreadCount > 0 || !viewModel.reviewRequiredTasks.isEmpty {
                         Circle()
                             .fill(AppTheme.homeTabCoral)
                             .frame(width: 8, height: 8)
@@ -112,7 +157,7 @@ struct DashboardView: View {
                 tint: AppTheme.accent,
                 background: AppTheme.accentSoft
             )
-            .onTapGesture { environment.selectedTab = .history }
+            .onTapGesture { activeRoute = .liveTasks }
 
             StatPastelTileView(
                 count: viewModel.completedCount,
@@ -140,6 +185,61 @@ struct DashboardView: View {
         }
     }
 
+    private var ecosystemQuickStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                quickPill(
+                    title: "Approvals (\(viewModel.reviewRequiredTasks.count))",
+                    systemImage: "eye.circle.fill",
+                    tint: AppTheme.mutedVermilion
+                ) { activeRoute = .pendingApprovals }
+
+                quickPill(
+                    title: geminiSummaryLabel,
+                    systemImage: "sparkles",
+                    tint: AppTheme.inkBlack
+                ) { activeRoute = .aiUsage }
+
+                quickPill(
+                    title: "Live Activities",
+                    systemImage: "waveform.path",
+                    tint: AppTheme.fujiBlue
+                ) { activeRoute = .liveTasks }
+
+                quickPill(
+                    title: "Widgets (9)",
+                    systemImage: "square.grid.2x2",
+                    tint: AppTheme.sakuraPink
+                ) { activeRoute = .widgetGallery }
+            }
+        }
+    }
+
+    private var geminiSummaryLabel: String {
+        if let pct = environment.aiUsageStore.geminiUsage.verifiedPercentage {
+            return "Gemini \(pct)%"
+        }
+        return "AI Usage"
+    }
+
+    private func quickPill(title: String, systemImage: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.inkBlack)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white, in: Capsule())
+            .overlay(Capsule().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
     private var recentActivitySection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -148,7 +248,7 @@ struct DashboardView: View {
                     .foregroundStyle(AppTheme.textPrimary)
                 Spacer()
                 Button {
-                    environment.selectedTab = .history
+                    activeRoute = .agentActivity
                 } label: {
                     HStack(spacing: 3) {
                         Text("See all")
@@ -171,38 +271,27 @@ struct DashboardView: View {
         }
     }
 
-    private var notificationsSheet: some View {
-        NavigationStack {
-            List {
-                if viewModel.reviewRequiredTasks.isEmpty {
-                    Text("All previews reviewed.")
-                        .foregroundStyle(AppTheme.textSecondary)
-                } else {
-                    Section("Review Required") {
-                        ForEach(viewModel.reviewRequiredTasks) { task in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(task.title)
-                                    .font(.subheadline.weight(.semibold))
-                                Text(AgentTask.reviewPromptMessage)
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.textSecondary)
-                            }
-                            .onTapGesture {
-                                isShowingNotifications = false
-                                environment.openTask(task.id)
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Activity Alerts")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { isShowingNotifications = false }
-                }
-            }
+    @ViewBuilder
+    private func destinationView(for route: EcosystemRoute) -> some View {
+        switch route {
+        case .notifications:
+            NotificationCenterView(environment: environment)
+        case .notificationPreferences:
+            NotificationPreferencesView(store: environment.notificationStore)
+        case .pendingApprovals:
+            PendingApprovalsView(environment: environment)
+        case .liveTasks:
+            ActiveLiveTasksView(environment: environment)
+        case .aiUsage:
+            AIUsageDashboardView(environment: environment)
+        case .providerManagement:
+            AIProviderManagementView(store: environment.aiUsageStore)
+        case .budgetSettings:
+            BudgetSettingsView(store: environment.aiUsageStore)
+        case .widgetGallery:
+            WidgetSetupGuideView(environment: environment)
+        case .agentActivity:
+            AgentActivityView(environment: environment)
         }
-        .presentationDetents([.medium])
     }
 }
