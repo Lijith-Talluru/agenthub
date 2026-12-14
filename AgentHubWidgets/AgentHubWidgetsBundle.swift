@@ -321,8 +321,12 @@ private struct AIUsageWidgetEntryView: View {
             AIUsageOverviewLargeWidgetView(snapshot: snapshot)
                 .widgetURL(URL(string: "agenthub://ai-usage"))
         default:
-            AIUsageSmallWidgetView(snapshot: snapshot)
-                .widgetURL(URL(string: "agenthub://ai-usage"))
+            AIUsageSmallWidgetView(
+                usage: snapshot.geminiUsage.verifiedPercentage != nil
+                    ? snapshot.geminiUsage
+                    : snapshot.antigravityUsage
+            )
+            .widgetURL(URL(string: "agenthub://ai-usage"))
         }
     }
 }
