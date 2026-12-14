@@ -4,10 +4,23 @@ import { BaseCodingProvider } from "./provider-interface.mjs";
  * Executes coding tasks via the Google Gemini API using server-side GEMINI_API_KEY.
  */
 export class GeminiProvider extends BaseCodingProvider {
-  constructor({ apiKey = process.env.GEMINI_API_KEY, fetchImpl = fetch } = {}) {
+  constructor({
+    apiKey = process.env.GEMINI_API_KEY,
+    projectName = process.env.GEMINI_PROJECT_NAME,
+    fetchImpl = fetch,
+  } = {}) {
     super({ kind: "GeminiProvider", isManagedRemoteAgentsAPI: false });
     this.apiKey = apiKey;
+    this.projectName = projectName;
     this.fetchImpl = fetchImpl;
+  }
+
+  resolveEndpoint(model) {
+    // Vertex AI Express mode API keys begin with "AQ." and use aiplatform.googleapis.com.
+    if (String(this.apiKey ?? "").startsWith("AQ.")) {
+      return `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+    }
+    return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   }
 
   buildPromptPayload({ instructionsText, messages, repoFiles, frameworkInfo }) {
@@ -38,7 +51,7 @@ export class GeminiProvider extends BaseCodingProvider {
     }
 
     const model = context.model || "gemini-2.5-pro";
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const endpoint = this.resolveEndpoint(model);
 
     await context.onLog?.("INFO", `Calling GeminiProvider (${model}) with ${context.messages.length} conversation messages`);
 

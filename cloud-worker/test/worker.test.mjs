@@ -84,6 +84,26 @@ test("provider abstraction separates GeminiProvider, AntigravitySDKProvider, and
   });
   assert.equal(geminiResult.edits.length, 1);
 
+  const vertexExpressGemini = new GeminiProvider({
+    apiKey: "AQ.TestExpressKeyExample",
+    fetchImpl: async (url) => {
+      assert.match(String(url), /^https:\/\/aiplatform\.googleapis\.com\/v1\/publishers\/google\/models\//);
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ summary: "ok", edits: [] }) }] } }] }),
+        { status: 200 },
+      );
+    },
+  });
+  const expressRes = await vertexExpressGemini.execute({
+    workspaceDir: "/tmp/ws",
+    model: "gemini-2.5-flash",
+    instructionsText: "",
+    messages: [],
+    repoFiles: [],
+    frameworkInfo: { framework: "Next.js" },
+  });
+  assert.equal(expressRes.summary, "ok");
+
   const agSdk = new AntigravitySDKProvider({
     sdkEndpoint: "https://sdk-runtime.internal/run",
     fetchImpl: async () =>

@@ -77,12 +77,14 @@ export async function executeWorkerTask({
 
     if (await abortIfCancelled()) return { status: "CANCELLED" };
 
-    // 2. Mint short-lived least-privilege GitHub token (when installation exists)
+    // 2. Mint short-lived least-privilege GitHub token (GitHub App preferred; optional server PAT fallback)
     let accessToken = null;
     if (installation?.github_installation_id) {
       accessToken = await mintTokenFn({ installationId: installation.github_installation_id });
-      if (accessToken) secretRedactionList.push(accessToken);
+    } else if (process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN) {
+      accessToken = process.env.GITHUB_REPO_TOKEN || process.env.GITHUB_WORKER_DISPATCH_TOKEN;
     }
+    if (accessToken) secretRedactionList.push(accessToken);
 
     const cloneUrl = repository.clone_url ?? `https://github.com/${repository.owner}/${repository.name}.git`;
 
