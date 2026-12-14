@@ -1,5 +1,4 @@
 import ActivityKit
-import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -93,34 +92,6 @@ struct AgentHubSnapshotProvider: TimelineProvider {
             ),
             recentActivity: []
         )
-    }
-}
-
-// MARK: - Authenticated App Intent (Opens App for Secure Confirmation)
-
-struct ReviewTaskInAppIntent: AppIntent {
-    static var title: LocalizedStringResource = "Review Task Approval"
-    static var description = IntentDescription("Opens AgentHub to authenticate and confirm code approval or change requests.")
-    static var openAppWhenRun: Bool = true
-
-    @Parameter(title: "Task ID")
-    var taskID: String
-
-    @Parameter(title: "Decision")
-    var decision: String
-
-    init() {
-        self.taskID = ""
-        self.decision = "review"
-    }
-
-    init(taskID: String, decision: String) {
-        self.taskID = taskID
-        self.decision = decision
-    }
-
-    func perform() async throws -> some IntentResult {
-        return .result()
     }
 }
 
@@ -251,19 +222,23 @@ private struct ApprovalsWidgetEntryView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
-                        Button(intent: ReviewTaskInAppIntent(taskID: item.id.uuidString, decision: "reject")) {
-                            Text("Reject")
+                        Link(destination: URL(string: "agenthub://task/\(item.id.uuidString)")!) {
+                            Text("Request Changes")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.mutedVermilion)
                                 .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(AppTheme.softBlush, in: Capsule())
                         }
-                        .tint(AppTheme.softBlush)
 
-                        Button(intent: ReviewTaskInAppIntent(taskID: item.id.uuidString, decision: "accept")) {
-                            Text("Accept")
+                        Link(destination: URL(string: "agenthub://approval/\(item.id.uuidString)")!) {
+                            Text("Review & Approve")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(AppTheme.inkBlack, in: Capsule())
                         }
-                        .tint(AppTheme.inkBlack)
                     }
                 }
                 .padding(2)
