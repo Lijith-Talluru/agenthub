@@ -58,6 +58,12 @@ Deno.serve(async (req: Request) => {
     return errorResponse("Task not found or access denied", 404);
   }
 
+  if (body.action === "start") {
+    if (String(task.status) !== "QUEUED") {
+      return errorResponse(`Duplicate start rejected: task is already in ${task.status} state.`, 409);
+    }
+  }
+
   if (body.action === "cancel") {
     const { data: updated, error: cancelError } = await supabase
       .from("tasks")
@@ -124,10 +130,13 @@ Deno.serve(async (req: Request) => {
   }
 
   // Dispatch external GitHub Actions Cloud Worker (Phase 3 executes inside the runner, never here).
-  const workerRepo = Deno.env.get("AGENTHUB_WORKER_REPO"); // e.g. "owner/agenthub-cloud-worker"
+  const workerRepo = Deno.env.get("AGENTHUB_WORKER_REPO"); // e.g. "Lijith-Talluru/agenthub"
   const workerWorkflow = Deno.env.get("AGENTHUB_WORKER_WORKFLOW") ?? "agenthub-worker.yml";
   const workerRef = Deno.env.get("AGENTHUB_WORKER_REF") ?? "main";
-  const dispatchToken = Deno.env.get("GITHUB_WORKER_DISPATCH_TOKEN");
+  const dispatchToken =
+    Deno.env.get("GITHUB_WORKER_DISPATCH_TOKEN") ??
+    Deno.env.get("GITHUB_REPO_TOKEN") ??
+    Deno.env.get("AGENTHUB_TOKEN");
 
   if (!workerRepo || !dispatchToken) {
     return jsonResponse({

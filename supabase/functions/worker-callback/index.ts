@@ -12,7 +12,7 @@ Deno.serve(async (req: Request) => {
     return errorResponse("Method not allowed", 405);
   }
 
-  const secret = Deno.env.get("AGENTHUB_WORKER_CALLBACK_SECRET") ?? "";
+  const secret = Deno.env.get("AGENTHUB_WORKER_CALLBACK_SECRET") ?? Deno.env.get("AGENTHUB_TOKEN") ?? "";
   const rawBody = await req.text();
   const signature = req.headers.get("X-AgentHub-Signature");
 
@@ -36,7 +36,7 @@ Deno.serve(async (req: Request) => {
   // Worker callback is verified via HMAC-SHA256 above and runs server-side with service_role.
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "",
   );
 
   const { data: task, error: taskFetchError } = await supabase
@@ -127,11 +127,18 @@ Deno.serve(async (req: Request) => {
   }
 
   if (payload.test_summary && typeof payload.test_summary === "object") {
+    const revNum = Number(task.revision_count ?? 1);
     const ts = payload.test_summary as Record<string, unknown>;
+    await supabase
+      .from("task_test_runs")
+      .delete()
+      .eq("task_id", taskId)
+      .eq("revision_number", revNum);
+
     await supabase.from("task_test_runs").insert({
       task_id: taskId,
       user_id: task.user_id,
-      revision_number: Number(task.revision_count ?? 1),
+      revision_number: revNum,
       total_count: Number(ts.total_count ?? 0),
       passed_count: Number(ts.passed_count ?? 0),
       failed_count: Number(ts.failed_count ?? 0),
@@ -145,6 +152,7 @@ Deno.serve(async (req: Request) => {
 
   let previewUrlToAttach: string | null = null;
   if (payload.preview && typeof payload.preview === "object") {
+    const revNum = Number(task.revision_count ?? 1);
     const prev = payload.preview as Record<string, unknown>;
     const candidateUrl = (prev.url as string | null | undefined) ?? null;
     if (candidateUrl && !isValidCloudPreviewUrl(candidateUrl)) {
@@ -152,10 +160,16 @@ Deno.serve(async (req: Request) => {
     }
     previewUrlToAttach = candidateUrl;
 
+    await supabase
+      .from("task_previews")
+      .delete()
+      .eq("task_id", taskId)
+      .eq("revision_number", revNum);
+
     await supabase.from("task_previews").insert({
       task_id: taskId,
       user_id: task.user_id,
-      revision_number: Number(task.revision_count ?? 1),
+      revision_number: revNum,
       status: String(prev.status ?? "READY"),
       preview_url: candidateUrl,
       deployment_id: (prev.deployment_id as string | null) ?? null,
@@ -168,7 +182,7 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  if (payload.status === "REVIEW_REQUIRED") {
+  if (payload.status === "REVIEW_REQUIRED" && task.status !== "REVIEW_REQUIRED") {
     await supabase.from("task_messages").insert({
       task_id: taskId,
       user_id: task.user_id,
@@ -178,7 +192,7 @@ Deno.serve(async (req: Request) => {
       revision_tag: Number(task.revision_count ?? 1),
       related_preview_url: previewUrlToAttach,
     });
-  } else if (payload.status === "PR_CREATED" && payload.pull_request_number) {
+  } else if (payload.status === "PR_CREATED" && payload.pull_request_number && task.status !== "PR_CREATED") {
     await supabase.from("task_messages").insert({
       task_id: taskId,
       user_id: task.user_id,

@@ -31,6 +31,22 @@ export async function publishPreviewBuild({
     };
   }
 
+  if (frameworkInfo.framework === "Swift / iOS") {
+    return {
+      status: "PENDING",
+      url: null,
+      deployment_id: null,
+      provider: "mock",
+      framework: frameworkInfo.framework,
+      build_command: frameworkInfo.buildCommand ?? "swift build",
+      start_command: frameworkInfo.startCommand ?? "swift test",
+      build_log_excerpt: [
+        "Native Swift / iOS project detected — skipped Vercel web deployment.",
+      ],
+      build_error_message: null,
+    };
+  }
+
   if (vercelToken && workspaceDir) {
     return deployVercelPreview({
       workspaceDir,

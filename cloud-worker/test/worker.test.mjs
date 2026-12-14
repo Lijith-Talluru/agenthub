@@ -452,6 +452,20 @@ test("Vercel preview deployer excludes secrets, deploys preview-only, and enforc
     assert.equal(preview.deployment_id, "dpl_123");
     assert.equal(preview.url, "https://swaplyone-prev-abc.vercel.app");
 
+    // Native Swift / iOS repo must NEVER be deployed to Vercel as a website
+    const swiftPreview = await publishPreviewBuild({
+      workspaceDir: tmpDir,
+      task: { id: "t-ios", repository_name: "Lijith-Talluru/agenthub", feature_branch: "agenthub/ios", revision_count: 1 },
+      frameworkInfo: { framework: "Swift / iOS", buildCommand: "swift build", startCommand: "swift test" },
+      buildPassed: true,
+      vercelToken: "vercel_test_token",
+      fetchImpl: async () => {
+        throw new Error("Should not call Vercel API for native Swift / iOS projects");
+      },
+    });
+    assert.equal(swiftPreview.status, "PENDING");
+    assert.equal(swiftPreview.url, null);
+
     // Reject localhost returned by faulty webhook
     await assert.rejects(
       () =>
