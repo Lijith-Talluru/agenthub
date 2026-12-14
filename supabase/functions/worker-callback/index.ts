@@ -81,6 +81,9 @@ Deno.serve(async (req: Request) => {
   if (payload.last_checkpoint_stage) updates.last_checkpoint_stage = payload.last_checkpoint_stage;
   if (typeof payload.pull_request_number === "number") updates.pull_request_number = payload.pull_request_number;
   if (payload.pull_request_url) updates.pull_request_url = payload.pull_request_url;
+  if (payload.plan_summary !== undefined) updates.plan_summary = payload.plan_summary;
+  if (payload.agent_explanation !== undefined) updates.agent_explanation = payload.agent_explanation;
+  if (payload.antigravity_session_id) updates.antigravity_session_id = payload.antigravity_session_id;
   if (payload.error_message !== undefined) updates.error_message = payload.error_message;
 
   if (Object.keys(updates).length > 0) {
@@ -130,14 +133,39 @@ Deno.serve(async (req: Request) => {
   }
 
   if (Array.isArray(payload.logs) && payload.logs.length > 0) {
-    const logRows = payload.logs.map((entry: Record<string, unknown>) => ({
-      task_id: taskId,
-      user_id: task.user_id,
-      stage: String(entry.stage ?? payload.status ?? task.status),
-      severity: String(entry.severity ?? "INFO"),
-      message: String(entry.message ?? ""),
-    }));
+    const validKinds = new Set(["log", "plan", "terminal", "tool", "thought"]);
+    const logRows = payload.logs.map((entry: Record<string, unknown>) => {
+      const rawKind = String(entry.entry_kind ?? "log").toLowerCase();
+      return {
+        task_id: taskId,
+        user_id: task.user_id,
+        stage: String(entry.stage ?? payload.status ?? task.status),
+        severity: String(entry.severity ?? "INFO"),
+        entry_kind: validKinds.has(rawKind) ? rawKind : "log",
+        metadata: typeof entry.metadata === "object" && entry.metadata ? entry.metadata : {},
+        message: String(entry.message ?? ""),
+      };
+    });
     await supabase.from("task_logs").insert(logRows);
+  }
+
+  if (payload.cloud_workspace_update && typeof payload.cloud_workspace_update === "object") {
+    const cw = payload.cloud_workspace_update as Record<string, unknown>;
+    await supabase
+      .from("cloud_workspaces")
+      .upsert(
+        {
+          user_id: task.user_id,
+          workspace_profile_id: task.workspace_profile_id ?? null,
+          repository_id: task.repository_id,
+          workspace_path: String(cw.workspace_path ?? `/workspaces/${task.repository_name}`),
+          current_branch: String(cw.current_branch ?? task.feature_branch),
+          last_synced_sha: cw.last_synced_sha ? String(cw.last_synced_sha) : (payload.commit_sha ? String(payload.commit_sha) : null),
+          status: String(cw.status ?? "READY"),
+          last_active_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,repository_id" },
+      );
   }
 
   if (Array.isArray(payload.changed_files) && payload.changed_files.length > 0) {

@@ -4,6 +4,7 @@ struct ProjectsView: View {
     let environment: AppEnvironment
     @State private var viewModel: ProjectsViewModel
     @State private var showAccountConnections = false
+    @State private var showCreateProject = false
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -25,13 +26,37 @@ struct ProjectsView: View {
                 } else if viewModel.filteredRepositories.isEmpty {
                     SakuraEmptyStateView(
                         title: "No repositories connected",
-                        message: "Connect a GitHub repository to get started.",
-                        actionTitle: "Connect GitHub Account"
+                        message: "Create a new GitHub repository with Antigravity or connect an existing GitHub account.",
+                        actionTitle: "Create New Project"
                     ) {
-                        showAccountConnections = true
+                        showCreateProject = true
                     }
                     .padding(.top, 12)
                 }
+
+                NavigationLink {
+                    DesktopCompanionStatusView(environment: environment)
+                } label: {
+                    SectionCard(padding: 12) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "laptopcomputer.and.arrow.down")
+                                .foregroundStyle(AppTheme.sakuraPink)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Desktop Companion & Cloud Workspaces")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text("\(environment.workspaceStore.localCloneRequests.filter { $0.status == .pending }.count) pending laptop clone · \(environment.workspaceStore.companionSyncEvents.count) synced folders")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textMuted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(AppTheme.textMuted)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
 
                 ForEach(viewModel.filteredRepositories) { repo in
                     NavigationLink {
@@ -90,6 +115,15 @@ struct ProjectsView: View {
         }
         .background(AppTheme.canvasBackground)
         .navigationTitle("Projects")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showCreateProject = true
+                } label: {
+                    Label("Create New Project", systemImage: "plus")
+                }
+            }
+        }
         .searchable(text: $viewModel.searchText, prompt: "Search repositories or frameworks")
         .refreshable {
             await viewModel.refresh()
@@ -100,6 +134,13 @@ struct ProjectsView: View {
         .sheet(isPresented: $showAccountConnections) {
             NavigationStack {
                 AccountConnectionsView(environment: environment)
+            }
+        }
+        .sheet(isPresented: $showCreateProject) {
+            NavigationStack {
+                CreateNewProjectView(environment: environment) { _ in
+                    Task { await viewModel.load() }
+                }
             }
         }
     }

@@ -280,38 +280,104 @@ final class AgentHubTests: XCTestCase {
     }
 
     func testWorkspaceStoreIsolatesProfilesAndAccountSelections() {
-        let suiteName = "agenthub.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        let store = WorkspaceStore(userDefaults: defaults)
+        let now = Date()
+        let userID = UUID()
+        let store = WorkspaceStore(client: SupabaseHTTPClient(), isLiveProvider: { false })
 
-        let personalProfile = WorkspaceProfile(id: UUID(), name: "Personal", avatarKey: "golden_retriever", isDefault: true)
-        let workProfile = WorkspaceProfile(id: UUID(), name: "Work", avatarKey: "sakura_cat", isDefault: false)
+        let acctAID = UUID()
+        let acctBID = UUID()
+        let personalProfile = WorkspaceProfile(
+            id: UUID(),
+            userID: userID,
+            name: "Personal",
+            profileKind: .personal,
+            avatarKey: "golden_retriever",
+            accentColorHex: "#E9A6AE",
+            defaultAntigravityAccountID: acctAID,
+            defaultGitHubConnectionID: nil,
+            isArchived: false,
+            lastSelectedAt: now,
+            createdAt: now,
+            updatedAt: now
+        )
+        let workProfile = WorkspaceProfile(
+            id: UUID(),
+            userID: userID,
+            name: "Work",
+            profileKind: .work,
+            avatarKey: "sakura_cat",
+            accentColorHex: "#A9C5DD",
+            defaultAntigravityAccountID: acctBID,
+            defaultGitHubConnectionID: nil,
+            isArchived: false,
+            lastSelectedAt: now,
+            createdAt: now,
+            updatedAt: now
+        )
         store.profiles = [personalProfile, workProfile]
 
         let acctA = AntigravityAccount(
-            id: UUID(),
+            id: acctAID,
+            userID: userID,
             workspaceProfileID: personalProfile.id,
-            displayName: "Personal AGY",
-            authMethod: .geminiAPIKey,
+            label: "Personal AGY",
+            authMode: .geminiApiKey,
             accountIdentity: "personal@example.com",
-            status: .connected
+            authStatus: .connected,
+            lastValidatedAt: now,
+            lastError: nil,
+            createdAt: now,
+            updatedAt: now
         )
         let acctB = AntigravityAccount(
-            id: UUID(),
+            id: acctBID,
+            userID: userID,
             workspaceProfileID: workProfile.id,
-            displayName: "Work AGY",
-            authMethod: .vertexExpressKey,
+            label: "Work AGY",
+            authMode: .vertexExpressKey,
             accountIdentity: "work@example.com",
-            status: .connected
+            authStatus: .connected,
+            lastValidatedAt: now,
+            lastError: nil,
+            createdAt: now,
+            updatedAt: now
         )
         store.antigravityAccounts = [acctA, acctB]
 
-        store.switchProfile(personalProfile.id)
+        store.activeProfile = personalProfile
         XCTAssertEqual(store.activeProfile?.name, "Personal")
         XCTAssertEqual(store.activeAntigravityAccount?.id, acctA.id)
 
-        store.switchProfile(workProfile.id)
+        store.activeProfile = workProfile
         XCTAssertEqual(store.activeProfile?.name, "Work")
         XCTAssertEqual(store.activeAntigravityAccount?.id, acctB.id)
+    }
+
+    func testCreateNewProjectAndStructuredLogDefaults() async throws {
+        let repositoryService = MockRepositoryService(repositories: [])
+        let profileID = UUID()
+        let result = try await repositoryService.createProject(
+            CreateNewProjectRequest(
+                workspaceProfileID: profileID,
+                githubConnectionID: UUID(),
+                antigravityAccountID: UUID(),
+                name: "sakura-api",
+                description: "Python backend",
+                organization: nil,
+                isPrivate: true,
+                technology: "Python / FastAPI",
+                initialPrompt: "Build FastAPI health check",
+                executionTarget: .githubActions,
+                authorizePush: false,
+                queueLocalClone: true
+            )
+        )
+        XCTAssertEqual(result.repository.name, "sakura-api")
+        XCTAssertEqual(result.task.providerKind, .antigravitySDK)
+        XCTAssertFalse(result.task.authorizePush)
+        XCTAssertTrue(result.cloneRequestQueued)
+
+        let terminalLog = ExecutionLogEntry(stage: .testing, severity: .step, entryKind: .terminal, message: "$ pytest")
+        XCTAssertEqual(terminalLog.entryKind, .terminal)
     }
 }

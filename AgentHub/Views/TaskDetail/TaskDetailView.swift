@@ -155,6 +155,10 @@ struct TaskDetailView: View {
                     // 5-stage vertical checklist matching reference
                     progressChecklist(task)
 
+                    if let plan = task.planSummary, !plan.isEmpty {
+                        implementationPlanCard(plan)
+                    }
+
                     // Live Logs Card
                     SectionCard(padding: 16) {
                         VStack(alignment: .leading, spacing: 10) {
@@ -317,6 +321,10 @@ struct TaskDetailView: View {
                         chatBubbleRow(msg)
                     }
 
+                    if let plan = task.planSummary, !plan.isEmpty {
+                        implementationPlanCard(plan)
+                    }
+
                     ForEach(task.pendingQuestions.filter(\.isPending)) { question in
                         agentQuestionCard(question)
                     }
@@ -383,6 +391,20 @@ struct TaskDetailView: View {
                         .foregroundStyle(AppTheme.textMuted)
                 }
                 Spacer(minLength: 30)
+            }
+        }
+    }
+
+    private func implementationPlanCard(_ plan: String) -> some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Antigravity Implementation Plan", systemImage: "list.bullet.clipboard")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.inkBlack)
+                Text(plan)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -10,11 +10,26 @@ const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PYTHON_RUNNER = path.join(__dirname, "antigravity_sdk_runner.py");
 
+export function parseAgyEventLine(line) {
+  const prefix = "[AGY_EVENT] ";
+  if (!line.startsWith(prefix)) return null;
+  try {
+    const parsed = JSON.parse(line.slice(prefix.length));
+    return {
+      entryKind: String(parsed.kind || "log"),
+      severity: String(parsed.severity || "INFO"),
+      message: String(parsed.message || ""),
+      metadata: typeof parsed.metadata === "object" && parsed.metadata ? parsed.metadata : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Primary coding engine integrating with Google's official Antigravity Python SDK (`google-antigravity`)
  * or a configured Antigravity SDK endpoint/CLI in a headless cloud container.
- * Explicitly NOT a managed Google Remote Agents API (isManagedRemoteAgentsAPI = false)
- * and NEVER simulates Antigravity using plain Gemini API completions.
+ * Streams live `[AGY_EVENT]` thought, plan, tool, and terminal telemetry lines as the agent runs.
  */
 export class AntigravitySDKProvider extends BaseCodingProvider {
   constructor({
@@ -24,7 +39,7 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
     pythonExecutable = process.env.AGENTHUB_PYTHON_BIN || (process.platform === "win32" ? "python" : "python3"),
     pythonRunnerPath = DEFAULT_PYTHON_RUNNER,
     fetchImpl = fetch,
-    execImpl = execFileAsync,
+    execImpl = null,
   } = {}) {
     super({ kind: "AntigravitySDKProvider", isManagedRemoteAgentsAPI: false });
     this.sdkCommand = sdkCommand;
@@ -33,7 +48,73 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
     this.pythonExecutable = pythonExecutable;
     this.pythonRunnerPath = pythonRunnerPath;
     this.fetchImpl = fetchImpl;
-    this.execImpl = execFileAsync === execImpl ? execFileAsync : execImpl;
+    this.execImpl = execImpl;
+  }
+
+  async _runStreamingProcess(command, args, options, onLog) {
+    if (this.execImpl) {
+      const { stdout, stderr } = await this.execImpl(command, args, options);
+      for (const line of String(stderr || "").split(/\r?\n/).filter(Boolean)) {
+        const evt = parseAgyEventLine(line);
+        if (evt) {
+          await onLog?.(evt.severity, evt.message, evt.entryKind, evt.metadata);
+        } else {
+          await onLog?.("INFO", line, "log", {});
+        }
+      }
+      return { stdout, stderr };
+    }
+
+    return await new Promise((resolve, reject) => {
+      const child = spawn(command, args, {
+        cwd: options.cwd,
+        env: options.env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+
+      let stdout = "";
+      let stderrFull = "";
+      let stderrBuf = "";
+      let logQueue = Promise.resolve();
+
+      const enqueueStderrLine = (line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        const evt = parseAgyEventLine(trimmed);
+        logQueue = logQueue.then(() => {
+          if (evt) {
+            return onLog?.(evt.severity, evt.message, evt.entryKind, evt.metadata);
+          }
+          return onLog?.("INFO", trimmed, "log", {});
+        }).catch(() => {});
+      };
+
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk.toString("utf8");
+      });
+
+      child.stderr.on("data", (chunk) => {
+        const text = chunk.toString("utf8");
+        stderrFull += text;
+        stderrBuf += text;
+        const lines = stderrBuf.split(/\r?\n/);
+        stderrBuf = lines.pop() ?? "";
+        for (const l of lines) enqueueStderrLine(l);
+      });
+
+      child.on("error", (err) => reject(err));
+      child.on("close", async (code) => {
+        if (stderrBuf) enqueueStderrLine(stderrBuf);
+        await logQueue;
+        if (code !== 0) {
+          const err = new Error(`Antigravity SDK runner exited with code ${code}`);
+          err.stderr = stderrFull;
+          reject(err);
+          return;
+        }
+        resolve({ stdout, stderr: stderrFull });
+      });
+    });
   }
 
   async execute(context) {
@@ -41,6 +122,8 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
     await context.onLog?.(
       "INFO",
       `Executing primary engine AntigravitySDKProvider (${model}) in isolated workspace`,
+      "log",
+      {},
     );
 
     if (this.sdkEndpoint) {
@@ -51,6 +134,7 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
           ...(this.sdkApiKey ? { Authorization: `Bearer ${this.sdkApiKey}` } : {}),
         },
         body: JSON.stringify({
+          taskId: context.taskId,
           workspaceDir: context.workspaceDir,
           model,
           instructions: context.instructionsText,
@@ -67,15 +151,19 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
       const result = await response.json();
       return {
         summary: String(result.summary ?? "Applied changes via AntigravitySDKProvider."),
+        planSummary: result.plan_summary ?? null,
+        agentExplanation: result.agent_explanation ?? result.summary ?? null,
+        agentQuestion: result.agent_question ?? null,
+        antigravitySessionId: result.antigravity_session_id ?? context.taskId ?? null,
         edits: Array.isArray(result.edits) ? result.edits : [],
         usageRecord: {
           provider_kind: "AntigravitySDKProvider",
           model,
-          tokens_used: null,
+          tokens_used: typeof result.usage_telemetry?.tokens_used === "number" ? result.usage_telemetry.tokens_used : null,
           requests_count: 1,
           estimated_cost_usd: null,
-          telemetry_available: false,
-          notes: "Executed via Antigravity SDK endpoint; quota telemetry unavailable.",
+          telemetry_available: Boolean(result.usage_telemetry?.telemetry_available ?? false),
+          notes: "Executed via Antigravity SDK endpoint.",
         },
       };
     }
@@ -108,6 +196,8 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
     await fs.writeFile(
       promptFile,
       JSON.stringify({
+        taskId: context.taskId ?? null,
+        sessionDir: context.sessionDir ?? null,
         workspaceDir: context.workspaceDir,
         model,
         instructions: context.instructionsText,
@@ -123,30 +213,39 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
         ? ["--input", promptFile]
         : [this.pythonRunnerPath, "--input", promptFile];
 
-      const { stdout, stderr } = await this.execImpl(command, args, {
-        cwd: context.workspaceDir,
-        env: childEnv,
-        maxBuffer: 20 * 1024 * 1024,
-      });
-
-      if (stderr && context.onLog) {
-        for (const line of String(stderr).split(/\r?\n/).filter(Boolean).slice(-12)) {
-          await context.onLog("INFO", line);
-        }
-      }
+      const { stdout } = await this._runStreamingProcess(
+        command,
+        args,
+        {
+          cwd: context.workspaceDir,
+          env: childEnv,
+        },
+        context.onLog,
+      );
 
       const parsed = JSON.parse(stdout);
+      const telemetryAvailable = Boolean(parsed.usage_telemetry?.telemetry_available ?? false);
+      const tokensUsed = typeof parsed.usage_telemetry?.tokens_used === "number"
+        ? parsed.usage_telemetry.tokens_used
+        : null;
+
       return {
         summary: String(parsed.summary ?? "Applied changes via Google Antigravity Python SDK."),
+        planSummary: parsed.plan_summary ?? null,
+        agentExplanation: parsed.agent_explanation ?? parsed.summary ?? null,
+        agentQuestion: parsed.agent_question ?? null,
+        antigravitySessionId: parsed.antigravity_session_id ?? context.taskId ?? null,
         edits: Array.isArray(parsed.edits) ? parsed.edits : [],
         usageRecord: {
           provider_kind: "AntigravitySDKProvider",
           model,
-          tokens_used: null,
+          tokens_used: tokensUsed,
           requests_count: 1,
           estimated_cost_usd: null,
-          telemetry_available: false,
-          notes: "Executed via google-antigravity Python SDK; token quota telemetry unavailable.",
+          telemetry_available: telemetryAvailable,
+          notes: telemetryAvailable
+            ? "Executed via google-antigravity Python SDK with live ChatResponse telemetry."
+            : "Executed via google-antigravity Python SDK; quota telemetry unavailable.",
         },
       };
     } catch (error) {
@@ -157,3 +256,5 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
     }
   }
 }
+
+export { execFileAsync };

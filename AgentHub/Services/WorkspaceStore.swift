@@ -14,6 +14,9 @@ final class WorkspaceStore {
     var antigravityAccounts: [AntigravityAccount] = []
     var githubConnections: [GitHubConnection] = []
     var onlineWorkers: [CloudWorkerRecord] = []
+    var cloudWorkspaces: [CloudWorkspaceRecord] = []
+    var localCloneRequests: [LocalCloneRequest] = []
+    var companionSyncEvents: [CompanionSyncEvent] = []
 
     var isLoadingProfiles = false
     var isSwitchingProfile = false
@@ -113,6 +116,9 @@ final class WorkspaceStore {
         antigravityAccounts = []
         githubConnections = []
         onlineWorkers = []
+        cloudWorkspaces = []
+        localCloneRequests = []
+        companionSyncEvents = []
         UserDefaults.standard.removeObject(forKey: Self.lastProfileDefaultsKey)
     }
 
@@ -203,6 +209,50 @@ final class WorkspaceStore {
         antigravityAccounts = (try? await agFetch) ?? []
         githubConnections = (try? await ghFetch) ?? []
         onlineWorkers = (try? await workerFetch) ?? []
+        await loadCompanionStateForActiveProfile()
+    }
+
+    func loadCompanionStateForActiveProfile() async {
+        guard isLiveProvider(), let profileID = activeProfile?.id else {
+            cloudWorkspaces = []
+            localCloneRequests = []
+            companionSyncEvents = []
+            return
+        }
+        async let cwFetch: [CloudWorkspaceRecord] = client.restGet(
+            "cloud_workspaces",
+            queryItems: [
+                URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"),
+                URLQueryItem(name: "order", value: "last_active_at.desc")
+            ]
+        )
+        async let lcFetch: [LocalCloneRequest] = client.restGet(
+            "local_clone_requests",
+            queryItems: [
+                URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"),
+                URLQueryItem(name: "order", value: "created_at.desc")
+            ]
+        )
+        async let csFetch: [CompanionSyncEvent] = client.restGet(
+            "companion_sync_events",
+            queryItems: [
+                URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"),
+                URLQueryItem(name: "order", value: "last_seen_at.desc")
+            ]
+        )
+        cloudWorkspaces = (try? await cwFetch) ?? []
+        localCloneRequests = (try? await lcFetch) ?? []
+        companionSyncEvents = (try? await csFetch) ?? []
+    }
+
+    func dismissCloneRequest(_ requestID: UUID) async {
+        struct PatchBody: Encodable { let status = "DISMISSED" }
+        _ = try? await client.restPatch(
+            "local_clone_requests",
+            queryItems: [URLQueryItem(name: "id", value: "eq.\(requestID.uuidString)")],
+            body: PatchBody()
+        ) as [LocalCloneRequest]
+        localCloneRequests.removeAll { $0.id == requestID }
     }
 
     func connectAntigravity(label: String, authMode: AntigravityAuthMode, secret: String) async throws {

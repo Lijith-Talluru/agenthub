@@ -47,3 +47,6 @@ verify_jwt = true
 
 [functions.worker-bundle]
 verify_jwt = false
+
+[functions.create-project]
+verify_jwt = true

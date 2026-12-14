@@ -199,3 +199,152 @@ struct CloudWorkerRecord: Identifiable, Hashable, Codable, Sendable {
         case lastHeartbeatAt = "last_heartbeat_at"
     }
 }
+
+struct CloudWorkspaceRecord: Identifiable, Hashable, Codable, Sendable {
+    let id: UUID
+    let userID: UUID
+    let workspaceProfileID: UUID?
+    let repositoryID: UUID
+    let workspacePath: String
+    let currentBranch: String
+    let lastSyncedSHA: String?
+    let status: String
+    let lastActiveAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case userID = "user_id"
+        case workspaceProfileID = "workspace_profile_id"
+        case repositoryID = "repository_id"
+        case workspacePath = "workspace_path"
+        case currentBranch = "current_branch"
+        case lastSyncedSHA = "last_synced_sha"
+        case lastActiveAt = "last_active_at"
+    }
+}
+
+enum LocalCloneStatus: String, Codable, Hashable, Sendable {
+    case pending = "PENDING"
+    case confirmed = "CONFIRMED"
+    case cloned = "CLONED"
+    case dismissed = "DISMISSED"
+    case failed = "FAILED"
+
+    var displayLabel: String {
+        switch self {
+        case .pending: return "Awaiting Laptop"
+        case .confirmed: return "Confirmed"
+        case .cloned: return "Cloned Locally"
+        case .dismissed: return "Dismissed"
+        case .failed: return "Clone Failed"
+        }
+    }
+}
+
+struct LocalCloneRequest: Identifiable, Hashable, Codable, Sendable {
+    let id: UUID
+    let userID: UUID
+    let workspaceProfileID: UUID?
+    let repositoryID: UUID?
+    let repoFullName: String
+    let cloneURL: String
+    let defaultBranch: String
+    let targetFolderSuggestion: String
+    var localPath: String?
+    var companionDeviceID: String?
+    var status: LocalCloneStatus
+    var errorMessage: String?
+    let createdAt: Date
+    var updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case userID = "user_id"
+        case workspaceProfileID = "workspace_profile_id"
+        case repositoryID = "repository_id"
+        case repoFullName = "repo_full_name"
+        case cloneURL = "clone_url"
+        case defaultBranch = "default_branch"
+        case targetFolderSuggestion = "target_folder_suggestion"
+        case localPath = "local_path"
+        case companionDeviceID = "companion_device_id"
+        case errorMessage = "error_message"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+}
+
+enum CompanionSyncStatus: String, Codable, Hashable, Sendable {
+    case synced = "SYNCED"
+    case localAhead = "LOCAL_AHEAD"
+    case cloudAhead = "CLOUD_AHEAD"
+    case conflict = "CONFLICT"
+    case dirtyUncommitted = "DIRTY_UNCOMMITTED"
+    case offline = "OFFLINE"
+
+    var displayLabel: String {
+        switch self {
+        case .synced: return "Synced"
+        case .localAhead: return "Local Ahead"
+        case .cloudAhead: return "Cloud Ahead"
+        case .conflict: return "Conflict Detected"
+        case .dirtyUncommitted: return "Uncommitted Local Work"
+        case .offline: return "Offline"
+        }
+    }
+}
+
+struct CompanionSyncEvent: Identifiable, Hashable, Codable, Sendable {
+    let id: UUID
+    let userID: UUID
+    let workspaceProfileID: UUID?
+    let repositoryID: UUID
+    let deviceID: String
+    let deviceName: String
+    let localPath: String
+    let branch: String
+    let lastCloudSHA: String?
+    let lastLocalSHA: String?
+    let conflictFiles: [String]
+    let syncStatus: CompanionSyncStatus
+    let lastError: String?
+    let lastSeenAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id, branch
+        case userID = "user_id"
+        case workspaceProfileID = "workspace_profile_id"
+        case repositoryID = "repository_id"
+        case deviceID = "device_id"
+        case deviceName = "device_name"
+        case localPath = "local_path"
+        case lastCloudSHA = "last_cloud_sha"
+        case lastLocalSHA = "last_local_sha"
+        case conflictFiles = "conflict_files"
+        case syncStatus = "sync_status"
+        case lastError = "last_error"
+        case lastSeenAt = "last_seen_at"
+    }
+}
+
+struct CreateNewProjectRequest: Sendable {
+    let workspaceProfileID: UUID
+    let githubConnectionID: UUID?
+    let antigravityAccountID: UUID?
+    let name: String
+    let description: String
+    let organization: String?
+    let isPrivate: Bool
+    let technology: String
+    let initialPrompt: String
+    let executionTarget: WorkerExecutionTarget
+    let authorizePush: Bool
+    let queueLocalClone: Bool
+}
+
+struct CreateNewProjectResult: Sendable {
+    let repository: RepositoryProject
+    let task: AgentTask
+    let dispatched: Bool
+    let cloneRequestQueued: Bool
+}

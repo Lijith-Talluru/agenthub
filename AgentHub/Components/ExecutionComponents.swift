@@ -41,18 +41,38 @@ struct LifecycleStepperView: View {
 }
 
 struct ExecutionLogConsoleView: View {
+    enum ConsoleFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case terminal = "Terminal"
+        case planAndTools = "Plan & Tools"
+
+        var id: String { rawValue }
+    }
+
     let logs: [ExecutionLogEntry]
     @State private var selectedSeverity: LogSeverity? = nil
+    @State private var consoleFilter: ConsoleFilter = .all
 
     private var filteredLogs: [ExecutionLogEntry] {
-        guard let selectedSeverity else { return logs }
-        return logs.filter { $0.severity == selectedSeverity }
+        logs.filter { entry in
+            let severityOk = selectedSeverity == nil || entry.severity == selectedSeverity
+            let kindOk: Bool
+            switch consoleFilter {
+            case .all:
+                kindOk = true
+            case .terminal:
+                kindOk = entry.entryKind == .terminal
+            case .planAndTools:
+                kindOk = entry.entryKind == .plan || entry.entryKind == .tool || entry.entryKind == .thought
+            }
+            return severityOk && kindOk
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Execution Logs", systemImage: "terminal")
+                Label("Cloud Terminal & Execution Logs", systemImage: "terminal")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.textPrimary)
                 Spacer()
@@ -71,6 +91,13 @@ struct ExecutionLogConsoleView: View {
                     .foregroundStyle(AppTheme.accent)
                 }
             }
+
+            Picker("Console Stream", selection: $consoleFilter) {
+                ForEach(ConsoleFilter.allCases) { f in
+                    Text(f.rawValue).tag(f)
+                }
+            }
+            .pickerStyle(.segmented)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {

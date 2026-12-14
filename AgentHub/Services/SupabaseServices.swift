@@ -69,6 +69,10 @@ struct SupabaseTaskRow: Codable, Sendable {
     let antigravityAccountID: UUID?
     let githubConnectionID: UUID?
     let executionTarget: String?
+    let planSummary: String?
+    let agentExplanation: String?
+    let antigravitySessionID: String?
+    let authorizePush: Bool?
     let createdAt: Date
     let updatedAt: Date
 
@@ -93,6 +97,10 @@ struct SupabaseTaskRow: Codable, Sendable {
         case antigravityAccountID = "antigravity_account_id"
         case githubConnectionID = "github_connection_id"
         case executionTarget = "execution_target"
+        case planSummary = "plan_summary"
+        case agentExplanation = "agent_explanation"
+        case antigravitySessionID = "antigravity_session_id"
+        case authorizePush = "authorize_push"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -136,7 +144,11 @@ struct SupabaseTaskRow: Codable, Sendable {
             workspaceProfileID: workspaceProfileID,
             antigravityAccountID: antigravityAccountID,
             githubConnectionID: githubConnectionID,
-            executionTarget: executionTarget.flatMap(WorkerExecutionTarget.init(rawValue:)) ?? .githubActions
+            executionTarget: executionTarget.flatMap(WorkerExecutionTarget.init(rawValue:)) ?? .githubActions,
+            planSummary: planSummary,
+            agentExplanation: agentExplanation,
+            antigravitySessionID: antigravitySessionID,
+            authorizePush: authorizePush ?? false
         )
     }
 }
@@ -237,12 +249,14 @@ struct SupabaseLogRow: Codable, Sendable {
     let taskID: UUID
     let stage: String
     let severity: String
+    let entryKind: String?
     let message: String
     let createdAt: Date
 
     enum CodingKeys: String, CodingKey {
         case id, stage, severity, message
         case taskID = "task_id"
+        case entryKind = "entry_kind"
         case createdAt = "created_at"
     }
 
@@ -252,6 +266,7 @@ struct SupabaseLogRow: Codable, Sendable {
             timestamp: createdAt,
             stage: TaskStatus(rawValue: stage) ?? .coding,
             severity: LogSeverity(rawValue: severity) ?? .info,
+            entryKind: entryKind.flatMap(LogEntryKind.init(rawValue:)) ?? .log,
             message: message
         )
     }
@@ -470,6 +485,52 @@ final class SupabaseRepositoryService: RepositoryServiceProtocol {
         )
         guard let updated = rows.first else { throw SupabaseClientError.invalidResponse }
         return updated.toDomain()
+    }
+
+    func createProject(_ request: CreateNewProjectRequest) async throws -> CreateNewProjectResult {
+        struct Body: Encodable {
+            let workspace_profile_id: UUID
+            let github_connection_id: UUID?
+            let antigravity_account_id: UUID?
+            let name: String
+            let description: String
+            let organization: String?
+            let is_private: Bool
+            let technology: String
+            let initial_prompt: String
+            let execution_target: String
+            let authorize_push: Bool
+            let queue_local_clone: Bool
+        }
+        struct Response: Decodable {
+            let repository: SupabaseRepositoryRow
+            let task: SupabaseTaskRow
+            let dispatched: Bool?
+            let local_clone_request: LocalCloneRequest?
+        }
+        let res: Response = try await client.invokeFunction(
+            "create-project",
+            body: Body(
+                workspace_profile_id: request.workspaceProfileID,
+                github_connection_id: request.githubConnectionID,
+                antigravity_account_id: request.antigravityAccountID,
+                name: request.name,
+                description: request.description,
+                organization: request.organization?.isEmpty == true ? nil : request.organization,
+                is_private: request.isPrivate,
+                technology: request.technology,
+                initial_prompt: request.initialPrompt,
+                execution_target: request.executionTarget.rawValue,
+                authorize_push: request.authorizePush,
+                queue_local_clone: request.queueLocalClone
+            )
+        )
+        return CreateNewProjectResult(
+            repository: res.repository.toDomain(),
+            task: res.task.toDomain(),
+            dispatched: res.dispatched ?? false,
+            cloneRequestQueued: res.local_clone_request != nil
+        )
     }
 }
 

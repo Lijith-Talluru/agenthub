@@ -12,11 +12,14 @@ struct DashboardView: View {
         case widgetGallery
         case agentActivity
         case workspaceAccounts
+        case createProject
+        case companionStatus
     }
 
     let environment: AppEnvironment
     @State private var viewModel: DashboardViewModel
     @State private var isShowingNewTask = false
+    @State private var isShowingCreateProject = false
     @State private var activeRoute: EcosystemRoute?
 
     init(environment: AppEnvironment) {
@@ -55,6 +58,9 @@ struct DashboardView: View {
         .navigationDestination(isPresented: $isShowingNewTask) {
             NewTaskView(environment: environment)
         }
+        .navigationDestination(isPresented: $isShowingCreateProject) {
+            CreateNewProjectView(environment: environment)
+        }
         .navigationDestination(item: $activeRoute) { route in
             destinationView(for: route)
         }
@@ -84,6 +90,12 @@ struct DashboardView: View {
             Menu {
                 Button("New Coding Task", systemImage: "plus.circle") {
                     isShowingNewTask = true
+                }
+                Button("Create New Project", systemImage: "folder.badge.plus") {
+                    isShowingCreateProject = true
+                }
+                Button("Desktop Companion & Sync", systemImage: "laptopcomputer.and.arrow.down") {
+                    activeRoute = .companionStatus
                 }
                 Button("Pending Approvals", systemImage: "checkmark.seal") {
                     activeRoute = .pendingApprovals
@@ -187,8 +199,23 @@ struct DashboardView: View {
     }
 
     private var newTaskCTA: some View {
-        InkPillButton(title: "New Task", trailingEmoji: "✨") {
-            isShowingNewTask = true
+        VStack(spacing: 10) {
+            InkPillButton(title: "New Task", trailingEmoji: "✨") {
+                isShowingNewTask = true
+            }
+
+            Button {
+                isShowingCreateProject = true
+            } label: {
+                Label("Create New Project on GitHub", systemImage: "folder.badge.plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.inkBlack)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Color.white, in: Capsule())
+                    .overlay(Capsule().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -311,6 +338,10 @@ struct DashboardView: View {
             AgentActivityView(environment: environment)
         case .workspaceAccounts:
             AccountConnectionsView(environment: environment)
+        case .createProject:
+            CreateNewProjectView(environment: environment)
+        case .companionStatus:
+            DesktopCompanionStatusView(environment: environment)
         }
     }
 }

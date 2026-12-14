@@ -83,6 +83,10 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
     var antigravityAccountID: UUID?
     var githubConnectionID: UUID?
     var executionTarget: WorkerExecutionTarget
+    var planSummary: String?
+    var agentExplanation: String?
+    var antigravitySessionID: String?
+    var authorizePush: Bool
 
     init(
         id: UUID,
@@ -115,7 +119,11 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         workspaceProfileID: UUID? = nil,
         antigravityAccountID: UUID? = nil,
         githubConnectionID: UUID? = nil,
-        executionTarget: WorkerExecutionTarget = .githubActions
+        executionTarget: WorkerExecutionTarget = .githubActions,
+        planSummary: String? = nil,
+        agentExplanation: String? = nil,
+        antigravitySessionID: String? = nil,
+        authorizePush: Bool = false
     ) {
         self.id = id
         self.displayNumber = displayNumber
@@ -148,6 +156,10 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         self.antigravityAccountID = antigravityAccountID
         self.githubConnectionID = githubConnectionID
         self.executionTarget = executionTarget
+        self.planSummary = planSummary
+        self.agentExplanation = agentExplanation
+        self.antigravitySessionID = antigravitySessionID
+        self.authorizePush = authorizePush
     }
 
     var totalAdditions: Int {

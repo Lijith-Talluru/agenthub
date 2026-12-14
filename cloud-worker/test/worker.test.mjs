@@ -999,3 +999,124 @@ test("createWorkerServer enforces HMAC dispatch signatures, health endpoint, and
     await gracefulShutdown();
   }
 });
+
+test("AntigravitySDKProvider streams live [AGY_EVENT] terminal, plan, and usage telemetry", async () => {
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-agy-stream-"));
+  const receivedLogs = [];
+  try {
+    const provider = new AntigravitySDKProvider({
+      execImpl: async () => ({
+        stdout: JSON.stringify({
+          summary: "Implemented auth service cleanly.",
+          plan_summary: "1. Inspect repo\n2. Create service\n3. Run tests",
+          agent_explanation: "Added session helper and unit coverage.",
+          antigravity_session_id: "task-stream-1",
+          usage_telemetry: { tokens_used: 1420, telemetry_available: true },
+          edits: [],
+        }),
+        stderr: [
+          `[AGY_EVENT] ${JSON.stringify({ kind: "plan", severity: "STEP", message: "1. Inspect repo" })}`,
+          `[AGY_EVENT] ${JSON.stringify({ kind: "terminal", severity: "PASS", message: "$ npm test\\n2 passed", metadata: { tool: "run_command" } })}`,
+          `[AGY_EVENT] ${JSON.stringify({ kind: "tool", severity: "INFO", message: "edit_file(src/app.ts)" })}`,
+        ].join("\n"),
+      }),
+    });
+
+    const res = await provider.execute({
+      taskId: "task-stream-1",
+      sessionDir: path.join(sandbox, "sessions"),
+      workspaceDir: sandbox,
+      model: "antigravity-agent-sdk-v1",
+      instructionsText: "Follow strict typing.",
+      messages: [{ sender: "user", body: "Add auth helper" }],
+      repoFiles: ["src/app.ts"],
+      frameworkInfo: { framework: "Next.js", buildCommand: "npm run build", testCommand: "npm test" },
+      antigravityAuth: { auth_mode: "gemini_api_key", secret: "fake-key-for-test" },
+      onLog: async (severity, message, entryKind, metadata) => {
+        receivedLogs.push({ severity, message, entryKind, metadata });
+      },
+    });
+
+    assert.equal(res.planSummary, "1. Inspect repo\n2. Create service\n3. Run tests");
+    assert.equal(res.antigravitySessionId, "task-stream-1");
+    assert.equal(res.usageRecord.tokens_used, 1420);
+    assert.equal(res.usageRecord.telemetry_available, true);
+    assert.equal(receivedLogs.some((l) => l.entryKind === "plan"), true);
+    assert.equal(receivedLogs.some((l) => l.entryKind === "terminal"), true);
+    assert.equal(receivedLogs.some((l) => l.entryKind === "tool"), true);
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("executeWorkerTask persistent container workspace withholds auto-push until authorize_push is true", async () => {
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-auth-push-"));
+  const workspaceRoot = path.join(sandbox, "root");
+  const pushedBranches = [];
+  const callbacks = [];
+
+  try {
+    const result = await executeWorkerTask({
+      taskId: "task-persist-push",
+      workspaceRoot,
+      supabaseClient: {
+        async fetchTaskBundle(id) {
+          return {
+            task: {
+              id,
+              repository_name: "org/app",
+              title: "Build dashboard",
+              base_branch: "main",
+              feature_branch: "agenthub/dashboard",
+              provider_kind: "AntigravitySDKProvider",
+              execution_target: "container_worker",
+              authorize_push: false,
+            },
+            repository: { owner: "org", name: "app", clone_url: "https://github.com/org/app.git" },
+            installation: null,
+            githubToken: "ghp_test1234567890",
+            messages: [{ sender: "user", body: "Create page" }],
+            projectMemory: null,
+          };
+        },
+        async isCancellationRequested() { return false; },
+        async emitCallback(payload) { callbacks.push(payload); return { ok: true }; },
+      },
+      workspaceOps: {
+        async prepareIsolatedWorkspace({ workspaceRoot: root, taskId }) {
+          const dir = path.join(root, taskId);
+          await fs.mkdir(dir, { recursive: true });
+          await fs.writeFile(path.join(dir, "package.json"), JSON.stringify({ dependencies: { vite: "5.0.0" } }), "utf8");
+          return { workspaceDir: dir, baseSha: "abc", mergeBaseSha: "abc", checkedOutExisting: false };
+        },
+        async collectWorkingTreeChanges() { return []; },
+        async commitWorkingTree() { return { committed: true, commitSha: "deadbeef" }; },
+        async pushFeatureBranch({ featureBranch }) {
+          pushedBranches.push(featureBranch);
+          return { pushed: true, commitSha: "deadbeef" };
+        },
+      },
+      providerFactory: () => ({
+        async execute() {
+          return {
+            summary: "Done",
+            planSummary: "1. Build dashboard",
+            agentExplanation: "Built responsive layout.",
+            antigravitySessionId: "task-persist-push",
+            edits: [],
+          };
+        },
+      }),
+      verifyFn: async () => ({ total_count: 1, passed_count: 1, failed_count: 0, lint_passed: true, build_passed: true, command: "npm test", duration_seconds: 0.1, cases: [] }),
+      previewFn: async ({ frameworkInfo }) => ({ status: "READY", url: "https://preview.swaplyone.dev", framework: frameworkInfo.framework, build_command: "npm run build", start_command: "npm run preview", build_log_excerpt: ["OK"], build_error_message: null }),
+    });
+
+    assert.equal(result.status, "REVIEW_REQUIRED");
+    assert.equal(pushedBranches.length, 0);
+    const reviewCb = callbacks.find((c) => c.status === "REVIEW_REQUIRED");
+    assert.equal(reviewCb.plan_summary, "1. Build dashboard");
+    assert.equal(reviewCb.cloud_workspace_update?.status, "READY");
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});

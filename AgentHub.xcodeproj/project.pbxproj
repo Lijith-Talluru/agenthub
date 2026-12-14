@@ -58,7 +58,9 @@
 		6CD8AFF4547954670CC3D2BB /* NotificationPreferencesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EED3C8189321529875C3BB6C /* NotificationPreferencesView.swift */; };
 		D9009E28FDCA22717EDAF072 /* PreviewBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04DAAA43B52971E3663948DD /* PreviewBrowserView.swift */; };
 		FD76A6F853A911526C6D7B03 /* AccountConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33D5591EA08E7B9660B0964C /* AccountConnectionsView.swift */; };
+		77855B087606752F89CC2334 /* DesktopCompanionStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26DE42DAF2BABDD3B8A5DAEF /* DesktopCompanionStatusView.swift */; };
 		5363D91B8F292425E7DBD2E4 /* ProfileSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 645639F68128B6BF8205D49E /* ProfileSelectionView.swift */; };
+		C6F51012EBF934E84196556A /* CreateNewProjectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4470FE49B42BCDA2CAC57501 /* CreateNewProjectView.swift */; };
 		1807F8352D7CC77A1D663DAD /* ProjectFileExplorerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86082DE5EBC9C1DA906805BF /* ProjectFileExplorerView.swift */; };
 		813E380ACDDB55D8A580EB98 /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA28316160E2179A88B2AB1D /* ProjectsView.swift */; };
 		3154D5EE1F07C926277F089C /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FF116302A2C6049D3CB32EC /* SettingsView.swift */; };
@@ -167,7 +169,9 @@
 		EED3C8189321529875C3BB6C /* NotificationPreferencesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Notifications/NotificationPreferencesView.swift"; sourceTree = "<group>"; };
 		04DAAA43B52971E3663948DD /* PreviewBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Preview/PreviewBrowserView.swift"; sourceTree = "<group>"; };
 		33D5591EA08E7B9660B0964C /* AccountConnectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Profiles/AccountConnectionsView.swift"; sourceTree = "<group>"; };
+		26DE42DAF2BABDD3B8A5DAEF /* DesktopCompanionStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Profiles/DesktopCompanionStatusView.swift"; sourceTree = "<group>"; };
 		645639F68128B6BF8205D49E /* ProfileSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Profiles/ProfileSelectionView.swift"; sourceTree = "<group>"; };
+		4470FE49B42BCDA2CAC57501 /* CreateNewProjectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Projects/CreateNewProjectView.swift"; sourceTree = "<group>"; };
 		86082DE5EBC9C1DA906805BF /* ProjectFileExplorerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Projects/ProjectFileExplorerView.swift"; sourceTree = "<group>"; };
 		CA28316160E2179A88B2AB1D /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Projects/ProjectsView.swift"; sourceTree = "<group>"; };
 		0FF116302A2C6049D3CB32EC /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Settings/SettingsView.swift"; sourceTree = "<group>"; };
@@ -283,7 +287,9 @@
 				EED3C8189321529875C3BB6C,
 				04DAAA43B52971E3663948DD,
 				33D5591EA08E7B9660B0964C,
+				26DE42DAF2BABDD3B8A5DAEF,
 				645639F68128B6BF8205D49E,
+				4470FE49B42BCDA2CAC57501,
 				86082DE5EBC9C1DA906805BF,
 				CA28316160E2179A88B2AB1D,
 				0FF116302A2C6049D3CB32EC,
@@ -495,7 +501,9 @@
 				6CD8AFF4547954670CC3D2BB /* NotificationPreferencesView.swift in Sources */,
 				D9009E28FDCA22717EDAF072 /* PreviewBrowserView.swift in Sources */,
 				FD76A6F853A911526C6D7B03 /* AccountConnectionsView.swift in Sources */,
+				77855B087606752F89CC2334 /* DesktopCompanionStatusView.swift in Sources */,
 				5363D91B8F292425E7DBD2E4 /* ProfileSelectionView.swift in Sources */,
+				C6F51012EBF934E84196556A /* CreateNewProjectView.swift in Sources */,
 				1807F8352D7CC77A1D663DAD /* ProjectFileExplorerView.swift in Sources */,
 				813E380ACDDB55D8A580EB98 /* ProjectsView.swift in Sources */,
 				3154D5EE1F07C926277F089C /* SettingsView.swift in Sources */,

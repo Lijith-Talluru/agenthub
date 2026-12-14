@@ -48,11 +48,11 @@ export async function executeWorkerTask({
   let workspaceDir = null;
   let isolatedHome = null;
 
-  const log = async (stage, severity, message) => {
+  const log = async (stage, severity, message, entryKind = "log", metadata = {}) => {
     await supabaseClient.emitCallback(
       {
         task_id: taskId,
-        logs: [{ stage, severity, message }],
+        logs: [{ stage, severity, entry_kind: entryKind, metadata, message }],
       },
       secretRedactionList,
     );
@@ -246,10 +246,13 @@ export async function executeWorkerTask({
       secretRedactionList,
     );
 
+    const sessionDir = path.join(workspaceRoot, ".ag-sessions");
     let provider = providerFactory(activeProviderKind);
     let providerResult;
     try {
       providerResult = await provider.execute({
+        taskId,
+        sessionDir,
         workspaceDir,
         model: activeModel,
         instructionsText,
@@ -258,7 +261,7 @@ export async function executeWorkerTask({
         frameworkInfo,
         antigravityAuth: antigravityCredentials,
         isolatedHome,
-        onLog: async (severity, msg) => log("CODING", severity, msg),
+        onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
       });
     } catch (primaryError) {
       const errMsg = String(primaryError?.message ?? "");
@@ -296,13 +299,15 @@ export async function executeWorkerTask({
 
         provider = providerFactory(activeProviderKind);
         providerResult = await provider.execute({
+          taskId,
+          sessionDir,
           workspaceDir,
           model: activeModel,
           instructionsText,
           messages,
           repoFiles,
           frameworkInfo,
-          onLog: async (severity, msg) => log("CODING", severity, msg),
+          onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
         });
       } else {
         throw primaryError;
@@ -365,6 +370,8 @@ export async function executeWorkerTask({
         },
       ];
       const repairResult = await provider.execute({
+        taskId,
+        sessionDir,
         workspaceDir,
         model: activeModel,
         instructionsText,
@@ -373,7 +380,7 @@ export async function executeWorkerTask({
         frameworkInfo,
         antigravityAuth: antigravityCredentials,
         isolatedHome,
-        onLog: async (severity, msg) => log("CODING", severity, msg),
+        onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
       });
       if (Array.isArray(repairResult.edits) && repairResult.edits.length > 0) {
         await applyEditsSafely(workspaceDir, repairResult.edits);
@@ -385,12 +392,15 @@ export async function executeWorkerTask({
       });
     }
 
-    // 10a. Commit changes locally on feature branch (and push feature branch if token present for revision persistence)
+    // 10a. Commit changes locally on feature branch; push only when authorized (or ephemeral CI runner saves feature branch)
     const commitRes = await workspaceOps.commitWorkingTree(
       workspaceDir,
       `agenthub: ${task.title} (rev ${task.revision_count ?? 1})`,
     );
-    if (accessToken && commitRes.committed) {
+    const shouldPushFeatureBranch =
+      Boolean(accessToken && commitRes.committed) &&
+      (task.authorize_push === true || task.execution_target !== "container_worker");
+    if (shouldPushFeatureBranch) {
       await workspaceOps.pushFeatureBranch({
         workspaceDir,
         cloneUrl,
@@ -398,6 +408,8 @@ export async function executeWorkerTask({
         baseBranch: task.base_branch,
         accessToken,
       });
+    } else if (commitRes.committed && task.authorize_push === false && task.execution_target === "container_worker") {
+      await log("CODING", "INFO", `Committed changes locally on ${task.feature_branch}; waiting for explicit user push authorization.`);
     }
 
     // 9 & 10b. Publish preview (or report build failure cleanly)
@@ -448,14 +460,23 @@ export async function executeWorkerTask({
         last_checkpoint_stage: "REVIEW_REQUIRED",
         provider_kind: activeProviderKind,
         fallback_from_provider: fallbackFromProvider,
+        plan_summary: providerResult.planSummary ?? null,
+        agent_explanation: providerResult.agentExplanation ?? providerResult.summary ?? null,
+        antigravity_session_id: providerResult.antigravitySessionId ?? null,
         changed_files: changedFiles,
         preview,
+        cloud_workspace_update: {
+          workspace_path: `/workspaces/${task.repository_name}`,
+          current_branch: task.feature_branch,
+          last_synced_sha: commitRes.commitSha ?? null,
+          status: "READY",
+        },
         project_memory_update: {
           summary: projectMemory?.summary || `Active ${frameworkInfo.framework} repository (${task.repository_name}).`,
           conventions: projectMemory?.conventions || "",
           recent_decisions: updatedDecisions,
         },
-        logs: [{ stage: "REVIEW_REQUIRED", severity: "PASS", message: "Task ready for user review." }],
+        logs: [{ stage: "REVIEW_REQUIRED", severity: "PASS", entry_kind: "log", message: "Task ready for user review." }],
       },
       secretRedactionList,
     );

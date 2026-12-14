@@ -163,6 +163,10 @@ final class RepositoryStore: RepositoryServiceProtocol {
     func updateDefaultProvider(repositoryID: UUID, provider: CodingProviderKind) async throws -> RepositoryProject {
         try await activeService.updateDefaultProvider(repositoryID: repositoryID, provider: provider)
     }
+
+    func createProject(_ request: CreateNewProjectRequest) async throws -> CreateNewProjectResult {
+        try await activeService.createProject(request)
+    }
 }
 
 @MainActor

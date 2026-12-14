@@ -1,0 +1,16 @@
+{
+  "name": "agenthub-desktop-companion",
+  "version": "1.0.0",
+  "description": "Cross-platform Windows & macOS Desktop Companion for AgentHub (confirmed local clones and safe bidirectional Git sync)",
+  "type": "module",
+  "bin": {
+    "agenthub-companion": "./src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs daemon",
+    "test": "node --test test/companion.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

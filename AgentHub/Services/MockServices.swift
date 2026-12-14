@@ -455,6 +455,51 @@ final class MockRepositoryService: RepositoryServiceProtocol {
         repositories[idx].defaultProvider = provider
         return repositories[idx]
     }
+
+    func createProject(_ request: CreateNewProjectRequest) async throws -> CreateNewProjectResult {
+        let now = Date()
+        let repo = RepositoryProject(
+            id: UUID(),
+            owner: request.organization?.isEmpty == false ? request.organization! : "developer",
+            name: request.name,
+            defaultBranch: "main",
+            framework: .nextjs,
+            isPrivate: request.isPrivate,
+            instructionsFile: "AGENTHUB.md",
+            lastSyncedAt: now,
+            openTaskCount: 1,
+            latestPreviewURL: nil,
+            defaultProvider: .antigravitySDK,
+            workspaceProfileID: request.workspaceProfileID,
+            githubConnectionID: request.githubConnectionID
+        )
+        repositories.insert(repo, at: 0)
+        let task = AgentTask(
+            id: UUID(),
+            displayNumber: 1099,
+            title: "Initialize \(request.name) (\(request.technology))",
+            repositoryID: repo.id,
+            repositoryName: repo.fullName,
+            baseBranch: "main",
+            featureBranch: "agenthub/bootstrap",
+            providerKind: .antigravitySDK,
+            selectedModel: "antigravity-agent-sdk-v1",
+            status: .queued,
+            progress: 0.05,
+            revisionCount: 1,
+            createdAt: now,
+            updatedAt: now,
+            messages: [ConversationMessage(sender: .user, authorLabel: "You", text: request.initialPrompt, timestamp: now)],
+            logs: [],
+            changedFiles: [],
+            workspaceProfileID: request.workspaceProfileID,
+            antigravityAccountID: request.antigravityAccountID,
+            githubConnectionID: request.githubConnectionID,
+            executionTarget: request.executionTarget,
+            authorizePush: request.authorizePush
+        )
+        return CreateNewProjectResult(repository: repo, task: task, dispatched: true, cloneRequestQueued: request.queueLocalClone)
+    }
 }
 
 @MainActor

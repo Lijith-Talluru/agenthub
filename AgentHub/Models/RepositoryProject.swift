@@ -7,6 +7,8 @@ enum WebFrameworkKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case astro = "Astro"
     case swift = "Swift / iOS"
     case nodeAPI = "Node API"
+    case pythonAPI = "Python API"
+    case fullStack = "Full-Stack"
 
     var id: String { rawValue }
 
@@ -18,6 +20,8 @@ enum WebFrameworkKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .astro: return "npm run build"
         case .swift: return "swift build"
         case .nodeAPI: return "npm run build"
+        case .pythonAPI: return "pytest"
+        case .fullStack: return "npm run build"
         }
     }
 
@@ -29,6 +33,8 @@ enum WebFrameworkKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .astro: return "npm run preview"
         case .swift: return "swift test"
         case .nodeAPI: return "npm start"
+        case .pythonAPI: return "uvicorn app.main:app"
+        case .fullStack: return "npm run start"
         }
     }
 }

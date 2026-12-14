@@ -39,7 +39,7 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
 
                     Button {
-                        environment.workspaceStore.switchProfile(nil)
+                        environment.isPresentingProfileSwitcher = true
                     } label: {
                         Text("Switch Workspace Profile")
                             .font(.subheadline.weight(.semibold))
@@ -135,6 +135,24 @@ struct SettingsView: View {
                         Image(systemName: "server.rack")
                             .font(.system(size: 18))
                             .foregroundStyle(AppTheme.fujiBlue)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 54)
+
+                NavigationLink {
+                    DesktopCompanionStatusView(environment: environment)
+                } label: {
+                    settingsRow(
+                        title: "Desktop Companion & Sync",
+                        trailing: environment.workspaceStore.localCloneRequests.filter { $0.status == .pending }.isEmpty
+                            ? nil
+                            : "\(environment.workspaceStore.localCloneRequests.filter { $0.status == .pending }.count)"
+                    ) {
+                        Image(systemName: "laptopcomputer.and.arrow.down")
+                            .font(.system(size: 18))
+                            .foregroundStyle(AppTheme.warmBrown)
                     }
                 }
                 .buttonStyle(.plain)
