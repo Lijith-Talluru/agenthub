@@ -57,11 +57,26 @@ async function fileExists(filePath) {
 }
 
 export async function detectFrameworkAndCommands(workspaceDir) {
-  const pkgPath = path.join(workspaceDir, "package.json");
+  const candidateRoots = ["", "apps/web", "web", "frontend", "client"];
+  let webRoot = "";
+  let pkgPath = path.join(workspaceDir, "package.json");
+
+  for (const candidate of candidateRoots) {
+    const checkPath = candidate
+      ? path.join(workspaceDir, candidate, "package.json")
+      : path.join(workspaceDir, "package.json");
+    if (await fileExists(checkPath)) {
+      webRoot = candidate;
+      pkgPath = checkPath;
+      break;
+    }
+  }
+
   if (!(await fileExists(pkgPath))) {
-    if (await fileExists(path.join(workspaceDir, "Package.swift"))) {
+    if (await fileExists(path.join(workspaceDir, "Package.swift")) || await fileExists(path.join(workspaceDir, "AgentHub.xcodeproj"))) {
       return {
         framework: "Swift / iOS",
+        webRoot: null,
         packageManager: "swift",
         installCommand: null,
         lintCommand: null,
@@ -72,6 +87,7 @@ export async function detectFrameworkAndCommands(workspaceDir) {
     }
     return {
       framework: "Static Web",
+      webRoot: null,
       packageManager: null,
       installCommand: null,
       lintCommand: null,
@@ -116,6 +132,7 @@ export async function detectFrameworkAndCommands(workspaceDir) {
   const runPrefix = packageManager === "npm" ? "npm run" : packageManager;
   return {
     framework,
+    webRoot: webRoot || null,
     packageManager,
     installCommand,
     lintCommand: scripts.lint ? `${runPrefix} lint` : (scripts.typecheck ? `${runPrefix} typecheck` : null),

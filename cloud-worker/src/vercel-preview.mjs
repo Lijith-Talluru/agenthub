@@ -91,6 +91,7 @@ export async function deployVercelPreview({
       projectSettings: {
         framework: mapFrameworkToVercelSlug(frameworkInfo.framework),
         buildCommand: frameworkInfo.buildCommand ?? null,
+        ...(frameworkInfo.webRoot ? { rootDirectory: frameworkInfo.webRoot } : {}),
       },
       meta: {
         agenthubTaskId: String(task.id),

@@ -31,7 +31,7 @@ export async function publishPreviewBuild({
     };
   }
 
-  if (frameworkInfo.framework === "Swift / iOS") {
+  if (frameworkInfo.framework === "Swift / iOS" || (frameworkInfo.framework === "Static Web" && !frameworkInfo.buildCommand)) {
     return {
       status: "PENDING",
       url: null,
@@ -41,7 +41,7 @@ export async function publishPreviewBuild({
       build_command: frameworkInfo.buildCommand ?? "swift build",
       start_command: frameworkInfo.startCommand ?? "swift test",
       build_log_excerpt: [
-        "Native Swift / iOS project detected — skipped Vercel web deployment.",
+        `${frameworkInfo.framework} project without deployable web app root — skipped Vercel web deployment.`,
       ],
       build_error_message: null,
     };
