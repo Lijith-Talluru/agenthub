@@ -314,7 +314,24 @@ private struct AboutAgentHubView: View {
 
     var body: some View {
         Form {
-            Section("AgentHub iOS · Phase 1") {
+            Section {
+                HStack(spacing: 14) {
+                    Image("AppMascotLogo")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 60, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("AgentHub")
+                            .font(.headline)
+                        Text("Your AI Coding Agent in Your Pocket")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section("AgentHub iOS") {
                 LabeledContent("Version", value: "1.0 (Phase 1 Foundation)")
                 LabeledContent("Architecture", value: "SwiftUI + MVVM")
                 LabeledContent("Cloud Worker", value: "Planned (Phase 2–3)")

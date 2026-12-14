@@ -16,7 +16,12 @@ struct SplashView: View {
                 Spacer()
 
                 VStack(spacing: 16) {
-                    AgentHubEnsoLogo(size: 112)
+                    Image("AppMascotLogo")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 124, height: 124)
+                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 6)
                         .scaleEffect(logoScale)
 
                     Text("AgentHub")
