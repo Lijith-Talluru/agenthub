@@ -321,7 +321,7 @@ final class SupabaseRealtimeSubscriber {
         webSocketTask = socket
         socket.resume()
 
-        let tables = ["tasks", "task_logs", "task_messages", "agent_questions", "notifications", "antigravity_accounts"]
+        let tables = ["tasks", "task_logs", "task_messages", "agent_questions", "notifications", "antigravity_accounts", "cloud_workspaces", "local_clone_requests", "companion_sync_events"]
         let changes = tables.map { ["event": "*", "schema": "public", "table": $0] }
         let joinPayload: [String: Any] = [
             "topic": "realtime:agenthub-workspace",

@@ -385,19 +385,23 @@ final class AppEnvironment {
             return
         }
         await realtimeSubscriber.connect(client: supabaseClient) { [weak self] table in
-            guard let self else { return }
-            switch table {
-            case "notifications":
-                await self.notificationStore.refreshFromSupabase(
-                    client: self.supabaseClient,
-                    profileID: self.workspaceStore.activeProfile?.id
-                )
-            case "antigravity_accounts":
-                await self.workspaceStore.loadAccountsForActiveProfile()
-            default:
-                _ = try? await self.taskService.fetchTasks()
-                if let navID = self.selectedTaskIDForNavigation {
-                    _ = try? await self.taskService.fetchTask(id: navID)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch table {
+                case "notifications":
+                    await self.notificationStore.refreshFromSupabase(
+                        client: self.supabaseClient,
+                        profileID: self.workspaceStore.activeProfile?.id
+                    )
+                case "antigravity_accounts":
+                    await self.workspaceStore.loadAccountsForActiveProfile()
+                case "cloud_workspaces", "local_clone_requests", "companion_sync_events":
+                    await self.workspaceStore.loadCompanionStateForActiveProfile()
+                default:
+                    _ = try? await self.taskService.fetchTasks()
+                    if let navID = self.selectedTaskIDForNavigation {
+                        _ = try? await self.taskService.fetchTask(id: navID)
+                    }
                 }
             }
         }
