@@ -17,7 +17,7 @@ enum AgentHubDeepLink: Equatable, Sendable {
     case settings
 
     static func parse(url: URL) -> AgentHubDeepLink? {
-        guard url.scheme?.lowercased() == "agenthub" else { return nil }
+        guard let scheme = url.scheme?.lowercased(), scheme == "agenthub" || scheme == "sparkflow" else { return nil }
         let host = url.host?.lowercased() ?? ""
         let pathParts = url.pathComponents.filter { $0 != "/" }
 

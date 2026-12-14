@@ -135,3 +135,97 @@ test("Desktop Companion clones only with confirmed absolute folder, protects dir
     await fs.rm(sandbox, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+test("Desktop Companion handles new, modified, deleted, renamed files, network interruption, and restart queue recovery", async () => {
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "sparkflow-sync-scenarios-"));
+  const bareRemote = path.join(sandbox, "remote.git");
+  const cloudWork = path.join(sandbox, "cloud-work");
+  const laptopPath = path.join(sandbox, "laptop-checkout");
+  const stateDir = path.join(sandbox, "state");
+  let daemon1 = null;
+  let daemon2 = null;
+
+  try {
+    await fs.mkdir(bareRemote, { recursive: true });
+    await runGit(["init", "--bare", "--initial-branch=main", bareRemote]);
+    await runGit(["clone", bareRemote, cloudWork]);
+    await initGitIdentity(cloudWork);
+    await fs.writeFile(path.join(cloudWork, "keep.txt"), "v1\n", "utf8");
+    await fs.writeFile(path.join(cloudWork, "old-name.txt"), "rename me\n", "utf8");
+    await fs.writeFile(path.join(cloudWork, "remove-me.txt"), "delete me\n", "utf8");
+    await runGit(["add", "."], { cwd: cloudWork });
+    await runGit(["commit", "-m", "base files"], { cwd: cloudWork });
+    await runGit(["push", "-u", "origin", "main"], { cwd: cloudWork });
+
+    await confirmAndCloneRepository({ cloneUrl: bareRemote, destinationFolder: laptopPath, branch: "main" });
+    await initGitIdentity(laptopPath);
+
+    // 1. Cloud creates new file, modifies file, renames file, deletes file -> laptop pulls safely
+    await fs.writeFile(path.join(cloudWork, "added.txt"), "new file\n", "utf8");
+    await fs.writeFile(path.join(cloudWork, "keep.txt"), "v2\n", "utf8");
+    await runGit(["mv", "old-name.txt", "renamed.txt"], { cwd: cloudWork });
+    await runGit(["rm", "remove-me.txt"], { cwd: cloudWork });
+    await runGit(["add", "."], { cwd: cloudWork });
+    await runGit(["commit", "-m", "cloud add/modify/rename/delete"], { cwd: cloudWork });
+    await runGit(["push", "origin", "main"], { cwd: cloudWork });
+
+    const pulled = await safeBidirectionalSync({ localPath: laptopPath, branch: "main" });
+    assert.equal(pulled.syncStatus, "SYNCED");
+    assert.equal(pulled.actionTaken, "pulled_cloud_ff");
+    assert.equal((await fs.readFile(path.join(laptopPath, "added.txt"), "utf8")).trim(), "new file");
+    assert.equal((await fs.readFile(path.join(laptopPath, "keep.txt"), "utf8")).trim(), "v2");
+    assert.equal((await fs.readFile(path.join(laptopPath, "renamed.txt"), "utf8")).trim(), "rename me");
+    await assert.rejects(() => fs.access(path.join(laptopPath, "old-name.txt")));
+    await assert.rejects(() => fs.access(path.join(laptopPath, "remove-me.txt")));
+
+    // 2. Laptop makes clean local commit -> LOCAL_AHEAD detected & pushed when authorized
+    await fs.writeFile(path.join(laptopPath, "laptop-added.txt"), "from laptop\n", "utf8");
+    await runGit(["add", "laptop-added.txt"], { cwd: laptopPath });
+    await runGit(["commit", "-m", "local addition"], { cwd: laptopPath });
+    const aheadOnly = await safeBidirectionalSync({ localPath: laptopPath, branch: "main", allowPushLocal: false });
+    assert.equal(aheadOnly.syncStatus, "LOCAL_AHEAD");
+    const pushedLocal = await safeBidirectionalSync({ localPath: laptopPath, branch: "main", allowPushLocal: true });
+    assert.equal(pushedLocal.syncStatus, "SYNCED");
+    assert.equal(pushedLocal.actionTaken, "pushed_local");
+
+    // 3. Network outage + restart recovery: reportSyncEvent throws offline -> queued to watches.json -> flushed on daemon2 restart
+    let online = false;
+    const flushedEvents = [];
+    const flakyClient = {
+      isAuthenticated: true,
+      session: { user_id: "u-sync", email: "spark@example.com" },
+      async listPendingCloneRequests() { return []; },
+      async reportSyncEvent(evt) {
+        if (!online) throw new Error("Network down");
+        flushedEvents.push(evt);
+        return evt;
+      },
+    };
+
+    daemon1 = new AgentHubCompanionDaemon({ client: flakyClient, stateDir, enableFsWatch: false });
+    await daemon1.init();
+    const watch = await daemon1.registerWatch({
+      repositoryId: "repo-sync-1",
+      workspaceProfileId: "prof-1",
+      repoFullName: "dev/spark-app",
+      localPath: laptopPath,
+      branch: "main",
+    });
+    await daemon1.syncOneWatch(watch);
+    assert.equal(daemon1.pendingQueue.length, 1);
+    daemon1.stop();
+
+    // Reconnect network & restart companion daemon
+    online = true;
+    daemon2 = new AgentHubCompanionDaemon({ client: flakyClient, stateDir, enableFsWatch: false });
+    await daemon2.init();
+    const flushedCount = await daemon2.flushOfflineQueue();
+    assert.equal(flushedCount, 1);
+    assert.equal(daemon2.pendingQueue.length, 0);
+    assert.equal(flushedEvents[0].sync_status, "SYNCED");
+  } finally {
+    daemon1?.stop();
+    daemon2?.stop();
+    await fs.rm(sandbox, { recursive: true, force: true }).catch(() => {});
+  }
+});

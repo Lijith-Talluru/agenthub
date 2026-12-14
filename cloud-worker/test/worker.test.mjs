@@ -1120,3 +1120,57 @@ test("executeWorkerTask persistent container workspace withholds auto-push until
     await fs.rm(sandbox, { recursive: true, force: true });
   }
 });
+
+test("AntigravitySDKProvider extracts structured runner error without [AGY_EVENT] noise and createWorkerServer shuts down when idle", async () => {
+  const provider = new AntigravitySDKProvider({
+    execImpl: async () => {
+      const err = new Error("exit 1");
+      err.stderr = [
+        `[AGY_EVENT] ${JSON.stringify({ kind: "log", severity: "STEP", message: "Spawning session" })}`,
+        JSON.stringify({ error: "Error 403, Message: Agent Platform API has not been used in project 414812689386" }),
+      ].join("\n");
+      throw err;
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      provider.execute({
+        workspaceDir: process.cwd(),
+        messages: [{ sender: "user", body: "hello" }],
+        repoFiles: [],
+        frameworkInfo: { framework: "Node API" },
+      }),
+    (err) => {
+      assert.match(err.message, /Error 403/);
+      assert.doesNotMatch(err.message, /\[AGY_EVENT\]/);
+      return true;
+    },
+  );
+
+  // Test idle shutdown emits offline heartbeat and closes server
+  const heartbeats = [];
+  const { server } = createWorkerServer({
+    workerName: "idle-cost-guard-worker",
+    callbackSecret: "secret-1234567890123456",
+    idleShutdownMinutes: 0.002,
+    supabaseClient: {
+      supabaseUrl: "https://example.supabase.co",
+      async emitCallback(payload) {
+        heartbeats.push(payload.worker_heartbeat?.status);
+        return { ok: true };
+      },
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => {
+    const deadline = setTimeout(resolve, 2500);
+    server.on("close", () => {
+      clearTimeout(deadline);
+      resolve();
+    });
+  });
+  assert.equal(server.listening, false);
+  assert.equal(heartbeats.includes("offline"), true);
+});

@@ -249,8 +249,19 @@ export class AntigravitySDKProvider extends BaseCodingProvider {
         },
       };
     } catch (error) {
-      const detail = error?.stderr ? String(error.stderr).trim() : error.message;
-      throw new Error(`AntigravitySDKProvider execution failed: ${detail.slice(0, 500)}`);
+      const rawStderr = error?.stderr ? String(error.stderr).trim() : "";
+      let extractedDetail = rawStderr || error.message;
+      const lines = rawStderr.split(/\r?\n/).filter((l) => l && !l.startsWith("[AGY_EVENT] "));
+      if (lines.length > 0) {
+        const tail = lines[lines.length - 1];
+        try {
+          const parsedErr = JSON.parse(tail);
+          if (parsedErr?.error) extractedDetail = String(parsedErr.error);
+        } catch {
+          extractedDetail = lines.join("\n");
+        }
+      }
+      throw new Error(`AntigravitySDKProvider execution failed: ${extractedDetail.slice(0, 700)}`);
     } finally {
       await fs.rm(promptFile, { force: true });
     }

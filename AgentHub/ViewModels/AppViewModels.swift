@@ -275,7 +275,7 @@ final class TaskDetailViewModel {
         do {
             let updated = try await taskService.approveAndPush(taskID: taskID)
             prTitleDraft = updated.title
-            prBodyDraft = "Summary of AgentHub changes on `\(updated.featureBranch)` across \(updated.changedFiles.count) files (Revision #\(updated.revisionCount))."
+            prBodyDraft = "Summary of SparkFlow changes on `\(updated.featureBranch)` across \(updated.changedFiles.count) files (Revision #\(updated.revisionCount))."
         } catch {
             actionError = error.localizedDescription
         }
@@ -288,7 +288,7 @@ final class TaskDetailViewModel {
         do {
             _ = try await taskService.createPullRequest(
                 taskID: taskID,
-                title: prTitleDraft.isEmpty ? (task?.title ?? "AgentHub Update") : prTitleDraft,
+                title: prTitleDraft.isEmpty ? (task?.title ?? "SparkFlow Update") : prTitleDraft,
                 body: prBodyDraft
             )
             isShowingPRSheet = false

@@ -19,11 +19,14 @@ export function createWorkerServer({
   workerName = process.env.AGENTHUB_WORKER_NAME || `docker-${os.hostname()}`,
   callbackSecret = process.env.AGENTHUB_WORKER_CALLBACK_SECRET || process.env.AGENTHUB_TOKEN || "",
   endpointUrl = process.env.AGENTHUB_WORKER_PUBLIC_URL || null,
+  idleShutdownMinutes = Number(process.env.AGENTHUB_IDLE_SHUTDOWN_MINUTES || 0),
   executeFn = executeWorkerTask,
   supabaseClient = new SupabaseWorkerClient(),
 } = {}) {
   const activeTasks = new Map();
   let shuttingDown = false;
+  let lastActivityMs = Date.now();
+  let idleTimer = null;
 
   const sendHeartbeat = async (statusOverride) => {
     if (!supabaseClient.supabaseUrl || !callbackSecret) return;
@@ -118,6 +121,7 @@ export function createWorkerServer({
           console.error(`[worker-server] task ${taskId} failed:`, err.message);
         } finally {
           activeTasks.delete(taskId);
+          lastActivityMs = Date.now();
           void sendHeartbeat();
         }
       })();
@@ -135,10 +139,21 @@ export function createWorkerServer({
 
   const gracefulShutdown = async () => {
     shuttingDown = true;
+    if (idleTimer) clearInterval(idleTimer);
     await sendHeartbeat("offline");
     await Promise.allSettled(Array.from(activeTasks.values()));
     server.close();
   };
+
+  if (idleShutdownMinutes > 0) {
+    idleTimer = setInterval(() => {
+      if (!shuttingDown && activeTasks.size === 0 && Date.now() - lastActivityMs >= idleShutdownMinutes * 60_000) {
+        console.log(`[worker-server] idle for ${idleShutdownMinutes}m; shutting down compute cleanly.`);
+        void gracefulShutdown();
+      }
+    }, Math.min(30_000, idleShutdownMinutes * 15_000));
+    idleTimer.unref?.();
+  }
 
   return { server, sendHeartbeat, gracefulShutdown, activeTasks };
 }
