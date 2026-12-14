@@ -14,7 +14,7 @@ struct NotificationPreferencesView: View {
                     }
                     .tint(AppTheme.mutedVermilion)
                 } else if store.permissionState == .denied {
-                    Text("Notifications are currently disabled in iOS Settings. Open Settings → AgentHub → Notifications to re-enable alerts.")
+                    Text("Notifications are currently disabled in iOS Settings. Open Settings → SparkFlow → Notifications to re-enable alerts.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }

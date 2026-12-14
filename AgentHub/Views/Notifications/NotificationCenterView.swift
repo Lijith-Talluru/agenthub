@@ -213,7 +213,7 @@ struct NotificationCenterView: View {
             VStack(alignment: .leading, spacing: 14) {
                 PhaseBannerView(
                     title: "Interactive Notification Categories",
-                    message: "Template overview for all 7 UNNotificationCategory payloads delivered by AgentHub."
+                    message: "Template overview for all 7 UNNotificationCategory payloads delivered by SparkFlow."
                 )
 
                 ForEach(AgentHubNotificationCategory.allCases) { category in

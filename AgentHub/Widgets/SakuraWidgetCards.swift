@@ -325,7 +325,7 @@ struct TaskSummaryMediumWidgetView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     AgentHubEnsoLogo(size: 22)
-                    Text("AgentHub Tasks")
+                    Text("SparkFlow Tasks")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(AppTheme.inkBlack)
                     Spacer()
@@ -466,7 +466,7 @@ struct ProjectActivityLargeWidgetView: View {
 
                 if snapshot.recentActivity.isEmpty {
                     Spacer()
-                    Text("No coding tasks yet. Tap New Task in AgentHub to get started.")
+                    Text("No coding tasks yet. Tap New Task in SparkFlow to get started.")
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.textSecondary)
                     Spacer()

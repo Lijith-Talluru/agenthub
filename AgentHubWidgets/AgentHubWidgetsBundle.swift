@@ -35,7 +35,7 @@ struct AgentHubSnapshotProvider: TimelineProvider {
             agentStatus: AgentStatusSnapshot(
                 activeAgentsCount: 0,
                 availableProvidersCount: 2,
-                currentHeadline: "Open AgentHub to sync",
+                currentHeadline: "Open SparkFlow to sync",
                 activeProviderName: "Antigravity",
                 updatedAt: now
             ),
@@ -132,7 +132,7 @@ private struct AgentStatusWidgetEntryView: View {
                 Text(snapshot.taskSummary.latestHeadline ?? "No active coding tasks")
                     .font(.caption2)
                     .lineLimit(1)
-                Text(snapshot.taskSummary.latestProjectName ?? "AgentHub")
+                Text(snapshot.taskSummary.latestProjectName ?? "SparkFlow")
                     .font(.caption2)
                     .opacity(0.8)
             }
@@ -183,7 +183,7 @@ struct AgentHubApprovalsWidget: Widget {
                 .containerBackground(AppTheme.warmIvory, for: .widget)
         }
         .configurationDisplayName("Pending Approvals")
-        .description("Review previews and confirm agent changes safely in AgentHub.")
+        .description("Review previews and confirm agent changes safely in SparkFlow.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryInline])
     }
 }
@@ -330,7 +330,7 @@ struct AgentHubTaskLiveActivity: Widget {
                 HStack {
                     HStack(spacing: 6) {
                         AgentHubEnsoLogo(size: 20)
-                        Text("AgentHub · \(context.attributes.projectName)")
+                        Text("SparkFlow · \(context.attributes.projectName)")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(AppTheme.inkBlack)
                     }

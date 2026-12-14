@@ -39,7 +39,7 @@ async function main() {
     try {
       const supabaseUrl = config.supabaseUrl || (await promptLine(rl, "Supabase Project URL: "));
       const publishableKey = config.publishableKey || (await promptLine(rl, "Supabase Publishable Key: "));
-      const email = await promptLine(rl, "AgentHub Email: ");
+      const email = await promptLine(rl, "SparkFlow Email: ");
       const password = await promptLine(rl, "Password: ");
 
       await writeJsonFile(config.cfgPath, { supabaseUrl, publishableKey });
@@ -99,7 +99,7 @@ async function main() {
   const uiServer = createCompanionUIServer({ daemon });
   daemon.start();
   uiServer.listen(port, "127.0.0.1", () => {
-    console.log(`AgentHub Desktop Companion running on http://127.0.0.1:${port}`);
+    console.log(`SparkFlow Desktop Companion running on http://127.0.0.1:${port}`);
     console.log("Watching local repositories safely (uncommitted changes are never overwritten).");
   });
 

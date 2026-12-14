@@ -57,7 +57,7 @@ function renderHtml({ daemon, profiles }) {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>AgentHub Desktop Companion</title>
+  <title>SparkFlow Desktop Companion</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #FAF7F0; color: #252525; margin: 0; padding: 32px; }
     .wrap { max-width: 780px; margin: 0 auto; }
@@ -72,7 +72,7 @@ function renderHtml({ daemon, profiles }) {
 </head>
 <body>
   <div class="wrap">
-    <h1>AgentHub Desktop Companion (Sakura Edition)</h1>
+    <h1>SparkFlow Desktop Companion (Sakura Edition)</h1>
     <div class="sub">Account: ${escapeHtml(daemon.client.session?.email ?? "Signed out")} · Profiles loaded: ${profiles.length} · Offline Queue: ${daemon.pendingQueue.length}</div>
     ${pendingRows || `<div class="card"><p>No pending cloud clone requests right now.</p></div>`}
     <h2>Watched Local Repositories</h2>

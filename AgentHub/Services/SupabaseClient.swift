@@ -11,7 +11,7 @@ enum SupabaseClientError: LocalizedError {
         case .notConfigured:
             return "Supabase URL and publishable key are not configured in Settings."
         case .unauthenticated:
-            return "Please sign in to your AgentHub account in Settings."
+            return "Please sign in to your SparkFlow account in Settings."
         case .invalidResponse:
             return "Received an unexpected response from Supabase."
         case .serverError(let code, let message):

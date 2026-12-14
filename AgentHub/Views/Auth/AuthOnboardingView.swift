@@ -41,7 +41,7 @@ struct AuthOnboardingView: View {
                             )
                             .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 5)
 
-                        Text("AgentHub")
+                        Text("SparkFlow")
                             .font(.largeTitle.weight(.bold))
                             .foregroundStyle(AppTheme.textPrimary)
 

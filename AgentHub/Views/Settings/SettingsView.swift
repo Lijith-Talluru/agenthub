@@ -73,7 +73,7 @@ struct SettingsView: View {
                     .foregroundStyle(AppTheme.textPrimary)
             }
         }
-        .confirmationDialog("Sign Out of AgentHub?", isPresented: $showResetConfirmation) {
+        .confirmationDialog("Sign Out of SparkFlow?", isPresented: $showResetConfirmation) {
             Button("Sign Out", role: .destructive) {
                 Task { await environment.signOutAll() }
             }
@@ -214,7 +214,7 @@ struct SettingsView: View {
                 NavigationLink {
                     AboutAgentHubView(viewModel: viewModel)
                 } label: {
-                    settingsRow(title: "About AgentHub", trailing: nil) {
+                    settingsRow(title: "About SparkFlow", trailing: nil) {
                         Image(systemName: "info.circle")
                             .font(.system(size: 18))
                             .foregroundStyle(AppTheme.textPrimary)
@@ -369,7 +369,7 @@ private struct AboutAgentHubView: View {
                         .frame(width: 60, height: 60)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("AgentHub")
+                        Text("SparkFlow")
                             .font(.headline)
                         Text("Your AI Coding Agent in Your Pocket")
                             .font(.caption)
@@ -378,13 +378,13 @@ private struct AboutAgentHubView: View {
                 }
                 .padding(.vertical, 4)
             }
-            Section("AgentHub iOS") {
+            Section("SparkFlow iOS") {
                 LabeledContent("Edition", value: "Sakura Edition · Multi-Profile Cloud")
                 LabeledContent("Architecture", value: "SwiftUI + MVVM")
                 LabeledContent("Primary Engine", value: "Google Antigravity SDK")
                 LabeledContent("Cloud Runners", value: "GitHub Actions + Docker Worker")
             }
         }
-        .navigationTitle("About AgentHub")
+        .navigationTitle("About SparkFlow")
     }
 }

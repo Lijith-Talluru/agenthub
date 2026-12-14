@@ -24,7 +24,7 @@ struct SplashView: View {
                         .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 6)
                         .scaleEffect(logoScale)
 
-                    Text("AgentHub")
+                    Text("SparkFlow")
                         .font(.system(size: 38, weight: .bold))
                         .tracking(-0.6)
                         .foregroundStyle(AppTheme.textPrimary)

@@ -259,9 +259,9 @@ struct WidgetSetupGuideView: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(AppTheme.inkBlack)
                 Text("1. Touch and hold an empty area on your Home Screen until icons jiggle.")
-                Text("2. Tap the + button in the top-left corner and search for AgentHub.")
+                Text("2. Tap the + button in the top-left corner and search for SparkFlow.")
                 Text("3. Choose Small, Medium, or Large Sakura Edition widgets.")
-                Text("4. For Lock Screen widgets, customize your Lock Screen wallpaper and add AgentHub Circular, Rectangular, or Inline accessories.")
+                Text("4. For Lock Screen widgets, customize your Lock Screen wallpaper and add SparkFlow Circular, Rectangular, or Inline accessories.")
             }
             .font(.caption)
             .foregroundStyle(AppTheme.textSecondary)

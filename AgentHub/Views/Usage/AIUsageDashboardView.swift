@@ -15,7 +15,7 @@ struct AIUsageDashboardView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     PhaseBannerView(
                         title: "Verified Quota Transparency",
-                        message: "Gemini API metrics and Antigravity telemetry are tracked separately. When provider quota cannot be retrieved, AgentHub displays \"Usage unavailable\" instead of guessing."
+                        message: "Gemini API metrics and Antigravity telemetry are tracked separately. When provider quota cannot be retrieved, SparkFlow displays \"Usage unavailable\" instead of guessing."
                     )
 
                     budgetOverviewCard

@@ -91,7 +91,7 @@ export class AgentHubCompanionDaemon {
 
   async confirmCloneRequest({ request, destinationFolder, accessToken = null }) {
     if (!this.client.isAuthenticated) {
-      throw new Error("Sign in to AgentHub before confirming local clones.");
+      throw new Error("Sign in to SparkFlow before confirming local clones.");
     }
     await this.client.updateCloneRequest(request.id, {
       status: "CONFIRMED",

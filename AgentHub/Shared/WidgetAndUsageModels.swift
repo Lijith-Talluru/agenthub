@@ -148,13 +148,13 @@ enum AgentHubNotificationCategory: String, CaseIterable, Codable, Identifiable, 
 
     var headerTitle: String {
         switch self {
-        case .taskApproval: return "AgentHub — Approval Required"
-        case .agentCompleted: return "AgentHub — Task Completed"
-        case .agentNeedsInput: return "AgentHub — Agent Needs You"
-        case .agentFailed: return "AgentHub — Task Failed"
-        case .agentProgress: return "AgentHub — Task Update"
-        case .aiUsageWarning: return "AgentHub — AI Usage Warning"
-        case .budgetWarning: return "AgentHub — Budget Warning"
+        case .taskApproval: return "SparkFlow — Approval Required"
+        case .agentCompleted: return "SparkFlow — Task Completed"
+        case .agentNeedsInput: return "SparkFlow — Agent Needs You"
+        case .agentFailed: return "SparkFlow — Task Failed"
+        case .agentProgress: return "SparkFlow — Task Update"
+        case .aiUsageWarning: return "SparkFlow — AI Usage Warning"
+        case .budgetWarning: return "SparkFlow — Budget Warning"
         }
     }
 

@@ -505,7 +505,7 @@ struct TaskDetailView: View {
                     }
                 }
 
-                Text("Main branch protection active: AgentHub never merges into `\(task.baseBranch)` or deploys to production without explicit approval.")
+                Text("Main branch protection active: SparkFlow never merges into `\(task.baseBranch)` or deploys to production without explicit approval.")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textSecondary)
 

@@ -7,7 +7,7 @@ struct AIProviderManagementView: View {
         Form {
             Section("Automatic Provider Fallback") {
                 Toggle("Enable Automatic Provider Fallback", isOn: $store.budget.autoFallbackEnabled)
-                Text("When disabled, AgentHub never silently switches providers. When enabled, quota exhaustion checks if an alternate configured provider is available, preserves task context, and notifies you.")
+                Text("When disabled, SparkFlow never silently switches providers. When enabled, quota exhaustion checks if an alternate configured provider is available, preserves task context, and notifies you.")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
             }

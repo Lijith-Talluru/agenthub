@@ -170,7 +170,7 @@ struct ProfileSelectionView: View {
                 .font(.title2.weight(.bold))
                 .foregroundStyle(AppTheme.textPrimary)
 
-            Text("Select an isolated AgentHub workspace")
+            Text("Select an isolated SparkFlow workspace")
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.textSecondary)
         }

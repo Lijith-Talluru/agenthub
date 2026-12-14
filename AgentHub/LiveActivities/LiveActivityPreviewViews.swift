@@ -10,7 +10,7 @@ struct LiveActivityPreviewCard: View {
                 HStack {
                     HStack(spacing: 8) {
                         AgentHubEnsoLogo(size: 24)
-                        Text("AgentHub")
+                        Text("SparkFlow")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(AppTheme.inkBlack)
                         Text("· \(activity.projectName)")

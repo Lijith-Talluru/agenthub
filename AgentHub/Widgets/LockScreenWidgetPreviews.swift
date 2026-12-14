@@ -42,7 +42,7 @@ struct LockScreenWidgetPreviewGrid: View {
                         Text(snapshot.taskSummary.latestHeadline ?? "No active tasks")
                             .font(.caption2)
                             .lineLimit(1)
-                        Text(snapshot.taskSummary.latestProjectName ?? "AgentHub")
+                        Text(snapshot.taskSummary.latestProjectName ?? "SparkFlow")
                             .font(.caption2)
                             .opacity(0.8)
                     }
