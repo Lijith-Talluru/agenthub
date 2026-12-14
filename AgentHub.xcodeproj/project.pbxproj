@@ -18,6 +18,7 @@
 		A031F34073D8790BD1B8494A /* ZenArtworkComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B47641D4409989B0C6B221C /* ZenArtworkComponents.swift */; };
 		F26F90075B61CD55EF48E127 /* DeepLinkRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9813A1EC15773EE843699F1 /* DeepLinkRouter.swift */; };
 		682643B36D6124784B39F090 /* AgentHubActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF74177D95DA8472B073467E /* AgentHubActivityAttributes.swift */; };
+		0FA8EB80CB9066018D4A4D22 /* LiveActivityCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F017C15089E2FD290FA67E71 /* LiveActivityCoordinator.swift */; };
 		E484CC99369633CF39103C0A /* LiveActivityPreviewViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ABA70F7F2715EDF56408136 /* LiveActivityPreviewViews.swift */; };
 		733968F9D28F023997690681 /* AgentTask.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B132AF06B426D97D974C1B7 /* AgentTask.swift */; };
 		5CC44D217D5F98141F826A8E /* CodeChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B74A8E85FF928B07E996298 /* CodeChange.swift */; };
@@ -119,6 +120,7 @@
 		6B47641D4409989B0C6B221C /* ZenArtworkComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Components/ZenArtworkComponents.swift"; sourceTree = "<group>"; };
 		C9813A1EC15773EE843699F1 /* DeepLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Core/DeepLinkRouter.swift"; sourceTree = "<group>"; };
 		EF74177D95DA8472B073467E /* AgentHubActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/LiveActivities/AgentHubActivityAttributes.swift"; sourceTree = "<group>"; };
+		F017C15089E2FD290FA67E71 /* LiveActivityCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/LiveActivities/LiveActivityCoordinator.swift"; sourceTree = "<group>"; };
 		3ABA70F7F2715EDF56408136 /* LiveActivityPreviewViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/LiveActivities/LiveActivityPreviewViews.swift"; sourceTree = "<group>"; };
 		2B132AF06B426D97D974C1B7 /* AgentTask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Models/AgentTask.swift"; sourceTree = "<group>"; };
 		7B74A8E85FF928B07E996298 /* CodeChange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Models/CodeChange.swift"; sourceTree = "<group>"; };
@@ -227,6 +229,7 @@
 				6B47641D4409989B0C6B221C,
 				C9813A1EC15773EE843699F1,
 				EF74177D95DA8472B073467E,
+				F017C15089E2FD290FA67E71,
 				3ABA70F7F2715EDF56408136,
 				2B132AF06B426D97D974C1B7,
 				7B74A8E85FF928B07E996298,
@@ -431,6 +434,7 @@
 				A031F34073D8790BD1B8494A /* ZenArtworkComponents.swift in Sources */,
 				F26F90075B61CD55EF48E127 /* DeepLinkRouter.swift in Sources */,
 				682643B36D6124784B39F090 /* AgentHubActivityAttributes.swift in Sources */,
+				0FA8EB80CB9066018D4A4D22 /* LiveActivityCoordinator.swift in Sources */,
 				E484CC99369633CF39103C0A /* LiveActivityPreviewViews.swift in Sources */,
 				733968F9D28F023997690681 /* AgentTask.swift in Sources */,
 				5CC44D217D5F98141F826A8E /* CodeChange.swift in Sources */,
