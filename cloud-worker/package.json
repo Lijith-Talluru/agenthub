@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node src/run-worker.mjs",
     "serve": "node src/worker-server.mjs",
+    "host:win": "node src/windows-host.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "engines": {

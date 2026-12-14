@@ -34,14 +34,14 @@ async function notifyPersistentWorker(
       .select("endpoint_url, status")
       .eq("id", workerId)
       .maybeSingle();
-    if (w?.endpoint_url && w.status === "online") targetUrl = String(w.endpoint_url);
+    if (w?.endpoint_url && ["online", "busy"].includes(String(w.status))) targetUrl = String(w.endpoint_url);
   }
   if (!targetUrl) {
     const { data: w } = await supabaseAdmin
       .from("cloud_workers")
       .select("endpoint_url")
       .in("worker_kind", ["docker_container", "persistent_vm"])
-      .eq("status", "online")
+      .in("status", ["online", "busy"])
       .not("endpoint_url", "is", null)
       .order("last_heartbeat_at", { ascending: false })
       .limit(1)

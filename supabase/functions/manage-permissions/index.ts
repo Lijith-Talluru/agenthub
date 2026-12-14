@@ -162,7 +162,7 @@ Deno.serve(async (req: Request) => {
       .select("endpoint_url, status")
       .eq("id", taskRow.worker_id)
       .maybeSingle();
-    if (worker?.endpoint_url && worker.status === "online") {
+    if (worker?.endpoint_url && ["online", "busy"].includes(String(worker.status))) {
       const callbackSecret = Deno.env.get("AGENTHUB_WORKER_CALLBACK_SECRET") ?? "";
       const payloadStr = JSON.stringify({
         permission_request_id: permRow.id,

@@ -16,13 +16,15 @@ function verifyIncomingSignature(secret, rawBody, headerValue) {
 }
 
 export function createWorkerServer({
-  workerName = process.env.AGENTHUB_WORKER_NAME || `docker-${os.hostname()}`,
+  workerName = process.env.AGENTHUB_WORKER_NAME || `host-${os.hostname()}`,
+  workerKind = process.env.AGENTHUB_WORKER_KIND || "persistent_vm",
   callbackSecret = process.env.AGENTHUB_WORKER_CALLBACK_SECRET || process.env.AGENTHUB_TOKEN || "",
   endpointUrl = process.env.AGENTHUB_WORKER_PUBLIC_URL || null,
   idleShutdownMinutes = Number(process.env.AGENTHUB_IDLE_SHUTDOWN_MINUTES || 0),
   executeFn = executeWorkerTask,
   supabaseClient = new SupabaseWorkerClient(),
 } = {}) {
+  let currentEndpointUrl = endpointUrl;
   const activeTasks = new Map();
   const taskControlRegistry = new Map();
   const permissionDecisions = new Map();
@@ -140,11 +142,13 @@ export function createWorkerServer({
       await supabaseClient.emitCallback({
         worker_heartbeat: {
           name: workerName,
-          worker_kind: "docker_container",
+          worker_kind: workerKind,
           status,
-          endpoint_url: endpointUrl,
+          endpoint_url: currentEndpointUrl,
           capabilities: {
             providers: ["AntigravitySDKProvider", "GeminiProvider"],
+            runner: process.env.ANTIGRAVITY_RUNNER || "acp",
+            platform: process.platform,
             active_tasks: activeTasks.size,
             node_version: process.version,
           },
@@ -153,6 +157,10 @@ export function createWorkerServer({
     } catch (err) {
       console.error("[worker-heartbeat] failed:", err.message);
     }
+  };
+
+  const setEndpointUrl = (nextUrl) => {
+    currentEndpointUrl = nextUrl ? String(nextUrl).trim() : null;
   };
 
   const server = http.createServer(async (req, res) => {
@@ -254,7 +262,7 @@ export function createWorkerServer({
     idleTimer.unref?.();
   }
 
-  return { server, sendHeartbeat, gracefulShutdown, recoverInterruptedTasks, permissionBroker, activeTasks };
+  return { server, sendHeartbeat, setEndpointUrl, gracefulShutdown, recoverInterruptedTasks, permissionBroker, activeTasks };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

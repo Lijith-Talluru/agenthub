@@ -198,16 +198,15 @@ Deno.serve(async (req: Request) => {
 
       const { data: workers } = await supabaseAdmin
         .from("cloud_workers")
-        .select("id, worker_name, worker_kind, status, endpoint_url")
-        .eq("user_id", userId)
+        .select("id, name, worker_kind, status, endpoint_url")
         .in("worker_kind", ["docker_container", "persistent_vm"])
-        .eq("status", "online")
+        .in("status", ["online", "busy"])
         .order("last_heartbeat_at", { ascending: false })
         .limit(1);
 
       const onlineWorker = workers?.[0] ?? null;
       const requestedIdentity = (body.account_identity ?? "").trim();
-      const identity = requestedIdentity || (onlineWorker ? `agy CLI on ${onlineWorker.worker_name}` : "Host agy login session (pending online worker)");
+      const identity = requestedIdentity || (onlineWorker ? `agy CLI on ${onlineWorker.name}` : "Host agy login session (pending online worker)");
       const authStatus = onlineWorker ? "connected" : "disconnected";
       const lastError = onlineWorker
         ? null
@@ -367,10 +366,9 @@ Deno.serve(async (req: Request) => {
     if (acct.auth_mode === "agy_cli_session") {
       const { data: workers } = await supabaseAdmin
         .from("cloud_workers")
-        .select("id, worker_name, worker_kind, status")
-        .eq("user_id", userId)
+        .select("id, name, worker_kind, status")
         .in("worker_kind", ["docker_container", "persistent_vm"])
-        .eq("status", "online")
+        .in("status", ["online", "busy"])
         .order("last_heartbeat_at", { ascending: false })
         .limit(1);
       const onlineWorker = workers?.[0] ?? null;

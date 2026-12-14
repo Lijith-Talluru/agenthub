@@ -252,7 +252,7 @@ Deno.serve(async (req: Request) => {
       .from("cloud_workers")
       .select("*")
       .in("worker_kind", ["docker_container", "persistent_vm"])
-      .eq("status", "online")
+      .in("status", ["online", "busy"])
       .not("endpoint_url", "is", null)
       .order("last_heartbeat_at", { ascending: false })
       .limit(1)

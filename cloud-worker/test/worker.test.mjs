@@ -25,6 +25,14 @@ import { parseUnifiedDiff, pushFeatureBranch, rollbackFeatureBranch } from "../s
 import { executeWorkerTask } from "../src/run-worker.mjs";
 import { createWorkerServer } from "../src/worker-server.mjs";
 import {
+  applyWindowsHostDefaults,
+  buildCloudflaredArgs,
+  extractTryCloudflareUrl,
+  loadEnvFile,
+  parseEnvContent,
+  validateWindowsHostConfig,
+} from "../src/windows-host.mjs";
+import {
   collectPreviewSourceFiles,
   deployVercelPreview,
   shouldExcludeFromPreviewUpload,
@@ -1523,4 +1531,77 @@ test("AntigravityACPProvider blocks on session/request_permission for ACCEPT/REJ
   } finally {
     server.close();
   }
+});
+
+test("windows-host parses env files, extracts free trycloudflare URL, enforces loopback & secret fail-closed, and updates worker endpoint dynamically", async () => {
+  const parsed = parseEnvContent(`
+# comment
+SUPABASE_URL="https://example.supabase.co"
+AGENTHUB_WORKER_CALLBACK_SECRET='super-secret-callback-value'
+PORT=8080
+  `);
+  assert.equal(parsed.SUPABASE_URL, "https://example.supabase.co");
+  assert.equal(parsed.AGENTHUB_WORKER_CALLBACK_SECRET, "super-secret-callback-value");
+  assert.equal(parsed.PORT, "8080");
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-win-env-"));
+  try {
+    const envPath = path.join(tmpDir, "worker.env");
+    await fs.writeFile(envPath, "SUPABASE_URL=https://x.supabase.co\nAGENTHUB_WORKER_CALLBACK_SECRET=0123456789abcdef\n", "utf8");
+    const targetEnv = { SUPABASE_SERVICE_ROLE_KEY: "srv-key", LOCALAPPDATA: tmpDir };
+    const loaded = loadEnvFile(envPath, targetEnv);
+    assert.equal(loaded.loaded, true);
+    assert.equal(targetEnv.SUPABASE_URL, "https://x.supabase.co");
+
+    applyWindowsHostDefaults(targetEnv);
+    assert.equal(targetEnv.AGENTHUB_WORKER_KIND, "persistent_vm");
+    assert.equal(targetEnv.ANTIGRAVITY_RUNNER, "acp");
+    assert.equal(targetEnv.HOST, "127.0.0.1");
+    assert.equal(targetEnv.AGENTHUB_PERSIST_WORKSPACES, "true");
+    assert.equal(validateWindowsHostConfig(targetEnv).length, 0);
+
+    // Fail-closed on public HOST or missing callback secret
+    const badEnv = { ...targetEnv, HOST: "0.0.0.0", AGENTHUB_WORKER_CALLBACK_SECRET: "short" };
+    const badErrors = validateWindowsHostConfig(badEnv);
+    assert.equal(badErrors.length, 2);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  assert.equal(
+    extractTryCloudflareUrl("2026-12-14T17:10:00Z INF |  https://spark-fern-dawn.trycloudflare.com  |"),
+    "https://spark-fern-dawn.trycloudflare.com",
+  );
+  assert.equal(extractTryCloudflareUrl("no tunnel url here"), null);
+  assert.deepEqual(buildCloudflaredArgs({ port: 8080, host: "127.0.0.1" }), [
+    "tunnel",
+    "--no-autoupdate",
+    "--url",
+    "http://127.0.0.1:8080",
+  ]);
+  assert.deepEqual(buildCloudflaredArgs({ tunnelToken: "tok" }), [
+    "tunnel",
+    "--no-autoupdate",
+    "run",
+  ]);
+
+  // Verify dynamic endpoint_url updates & default persistent_vm kind on worker-server
+  const heartbeats = [];
+  const w = createWorkerServer({
+    workerName: "win-test-laptop",
+    callbackSecret: "secret-1234567890123456",
+    supabaseClient: {
+      supabaseUrl: "https://example.supabase.co",
+      async emitCallback(payload) {
+        heartbeats.push(payload?.worker_heartbeat);
+        return { ok: true };
+      },
+      async fetchInterruptedTasks() { return []; },
+    },
+  });
+  w.setEndpointUrl("https://spark-fern-dawn.trycloudflare.com");
+  await w.sendHeartbeat("online");
+  assert.equal(heartbeats[0]?.name, "win-test-laptop");
+  assert.equal(heartbeats[0]?.worker_kind, "persistent_vm");
+  assert.equal(heartbeats[0]?.endpoint_url, "https://spark-fern-dawn.trycloudflare.com");
 });

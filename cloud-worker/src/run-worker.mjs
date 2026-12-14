@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { createCodingProvider } from "./providers/index.mjs";
 import {
   applyEditsSafely,
@@ -641,7 +643,7 @@ export async function executeWorkerTask({
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const taskId = process.env.AGENTHUB_TASK_ID;
   const action = process.env.AGENTHUB_ACTION || "start";
   const prTitle = process.env.AGENTHUB_PR_TITLE || null;
