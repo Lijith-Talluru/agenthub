@@ -259,10 +259,11 @@ export function createWorkerServer({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 8080);
+  const host = process.env.HOST || "0.0.0.0";
   const { server, sendHeartbeat, gracefulShutdown, recoverInterruptedTasks } = createWorkerServer();
 
-  server.listen(port, "0.0.0.0", () => {
-    console.log(`SparkFlow persistent worker listening on :${port}`);
+  server.listen(port, host, () => {
+    console.log(`SparkFlow persistent worker listening on ${host}:${port}`);
     void sendHeartbeat("online");
     void recoverInterruptedTasks();
   });
