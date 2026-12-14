@@ -144,16 +144,20 @@ final class RepositoryStore: RepositoryServiceProtocol {
         self.isLiveProvider = isLiveProvider
     }
 
+    private var activeService: any RepositoryServiceProtocol {
+        isLiveProvider() ? liveService : mockService
+    }
+
     func fetchRepositories() async throws -> [RepositoryProject] {
-        try await (isLiveProvider() ? liveService : mockService).fetchRepositories()
+        try await activeService.fetchRepositories()
     }
 
     func refreshRepositories() async throws -> [RepositoryProject] {
-        try await (isLiveProvider() ? liveService : mockService).refreshRepositories()
+        try await activeService.refreshRepositories()
     }
 
     func updateDefaultProvider(repositoryID: UUID, provider: CodingProviderKind) async throws -> RepositoryProject {
-        try await (isLiveProvider() ? liveService : mockService).updateDefaultProvider(repositoryID: repositoryID, provider: provider)
+        try await activeService.updateDefaultProvider(repositoryID: repositoryID, provider: provider)
     }
 }
 
@@ -174,13 +178,17 @@ final class PreviewStore: PreviewServiceProtocol {
         self.isLiveProvider = isLiveProvider
     }
 
+    private var activeService: any PreviewServiceProtocol {
+        isLiveProvider() ? liveService : mockService
+    }
+
     func validatePreviewURL(_ url: URL?) -> Bool {
         guard let url else { return false }
         return PreviewURLValidator.isValidCloudPreviewURL(url)
     }
 
     func fetchPreviewDeployment(for taskID: UUID) async throws -> PreviewDeployment? {
-        try await (isLiveProvider() ? liveService : mockService).fetchPreviewDeployment(for: taskID)
+        try await activeService.fetchPreviewDeployment(for: taskID)
     }
 }
 
@@ -201,24 +209,28 @@ final class ProjectExplorerStore: ProjectExplorerServiceProtocol {
         self.isLiveProvider = isLiveProvider
     }
 
+    private var activeService: any ProjectExplorerServiceProtocol {
+        isLiveProvider() ? liveService : mockService
+    }
+
     func fetchTree(repositoryID: UUID, branch: String?) async throws -> (branch: String, entries: [RepoTreeEntry]) {
-        try await (isLiveProvider() ? liveService : mockService).fetchTree(repositoryID: repositoryID, branch: branch)
+        try await activeService.fetchTree(repositoryID: repositoryID, branch: branch)
     }
 
     func fetchFileContent(repositoryID: UUID, branch: String?, path: String) async throws -> String {
-        try await (isLiveProvider() ? liveService : mockService).fetchFileContent(repositoryID: repositoryID, branch: branch, path: path)
+        try await activeService.fetchFileContent(repositoryID: repositoryID, branch: branch, path: path)
     }
 
     func fetchBranches(repositoryID: UUID) async throws -> [RepoBranchInfo] {
-        try await (isLiveProvider() ? liveService : mockService).fetchBranches(repositoryID: repositoryID)
+        try await activeService.fetchBranches(repositoryID: repositoryID)
     }
 
     func fetchProjectMemory(repositoryID: UUID) async throws -> ProjectMemory? {
-        try await (isLiveProvider() ? liveService : mockService).fetchProjectMemory(repositoryID: repositoryID)
+        try await activeService.fetchProjectMemory(repositoryID: repositoryID)
     }
 
     func saveProjectMemory(repositoryID: UUID, summary: String, architectureNotes: String?) async throws -> ProjectMemory {
-        try await (isLiveProvider() ? liveService : mockService).saveProjectMemory(
+        try await activeService.saveProjectMemory(
             repositoryID: repositoryID,
             summary: summary,
             architectureNotes: architectureNotes
