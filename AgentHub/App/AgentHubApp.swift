@@ -24,6 +24,11 @@ struct AgentHubApp: App {
             .onOpenURL { url in
                 environment.handleDeepLink(url)
             }
+            .task {
+                if environment.isLiveSupabaseActive {
+                    await environment.aiUsageStore.refreshFromSupabase(client: environment.supabaseClient)
+                }
+            }
         }
     }
 }

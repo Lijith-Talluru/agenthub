@@ -299,4 +299,39 @@ final class TaskDetailViewModel {
             actionError = error.localizedDescription
         }
     }
+
+    func retryTask() async {
+        isPerformingAction = true
+        actionError = nil
+        defer { isPerformingAction = false }
+        do {
+            _ = try await taskService.retryTask(taskID: taskID)
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func rollbackTask() async {
+        isPerformingAction = true
+        actionError = nil
+        defer { isPerformingAction = false }
+        do {
+            _ = try await taskService.rollbackTask(taskID: taskID)
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func answerQuestion(questionID: UUID, reply: String) async {
+        let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isPerformingAction = true
+        actionError = nil
+        defer { isPerformingAction = false }
+        do {
+            _ = try await taskService.answerQuestion(taskID: taskID, questionID: questionID, reply: trimmed)
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
 }

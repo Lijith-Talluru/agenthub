@@ -35,3 +35,9 @@ verify_jwt = true
 
 [functions.github-sync]
 verify_jwt = true
+
+[functions.github-files]
+verify_jwt = true
+
+[functions.register-device]
+verify_jwt = true

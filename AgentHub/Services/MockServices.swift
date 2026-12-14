@@ -207,6 +207,92 @@ final class MockTaskService: TaskServiceProtocol {
         return tasks[index]
     }
 
+    func retryTask(taskID: UUID) async throws -> AgentTask {
+        guard let index = tasks.firstIndex(where: { $0.id == taskID }) else {
+            throw MockServiceError.taskNotFound
+        }
+        let now = Date()
+        tasks[index].retryCount += 1
+        tasks[index].errorMessage = nil
+        tasks[index].status = .revisionRequested
+        tasks[index].progress = 0.25
+        tasks[index].updatedAt = now
+        tasks[index].logs.append(
+            ExecutionLogEntry(
+                timestamp: now,
+                stage: .revisionRequested,
+                severity: .step,
+                message: "Retrying task execution (attempt #\(tasks[index].retryCount)) from checkpoint: \(tasks[index].lastCheckpointStage ?? "CODING")."
+            )
+        )
+        startSimulatedExecution(for: taskID, framework: tasks[index].preview?.framework ?? .nextjs, isRevision: true)
+        return tasks[index]
+    }
+
+    func rollbackTask(taskID: UUID) async throws -> AgentTask {
+        guard let index = tasks.firstIndex(where: { $0.id == taskID }) else {
+            throw MockServiceError.taskNotFound
+        }
+        guard tasks[index].featureBranch != tasks[index].baseBranch,
+              tasks[index].featureBranch != "main",
+              tasks[index].featureBranch != "master" else {
+            throw MockServiceError.invalidInput("Cannot rollback protected base branch.")
+        }
+        let now = Date()
+        let revertSHA = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(7)).lowercased()
+        tasks[index].rollbackCommitSHA = revertSHA
+        tasks[index].commitSHA = revertSHA
+        tasks[index].status = .reviewRequired
+        tasks[index].updatedAt = now
+        tasks[index].messages.append(
+            ConversationMessage(
+                sender: .system,
+                authorLabel: "Rollback",
+                text: "Reverted latest commit on feature branch `\(tasks[index].featureBranch)` (revert commit `\(revertSHA)`).",
+                timestamp: now,
+                revisionTag: tasks[index].revisionCount
+            )
+        )
+        tasks[index].logs.append(
+            ExecutionLogEntry(
+                timestamp: now,
+                stage: .reviewRequired,
+                severity: .warning,
+                message: "Safe rollback executed on \(tasks[index].featureBranch) -> \(revertSHA)."
+            )
+        )
+        return tasks[index]
+    }
+
+    func answerQuestion(taskID: UUID, questionID: UUID, reply: String) async throws -> AgentTask {
+        let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw MockServiceError.invalidInput("Please provide a reply.")
+        }
+        guard let index = tasks.firstIndex(where: { $0.id == taskID }) else {
+            throw MockServiceError.taskNotFound
+        }
+        let now = Date()
+        if let qIndex = tasks[index].pendingQuestions.firstIndex(where: { $0.id == questionID }) {
+            tasks[index].pendingQuestions[qIndex].status = "ANSWERED"
+            tasks[index].pendingQuestions[qIndex].userReply = trimmed
+            tasks[index].pendingQuestions[qIndex].answeredAt = now
+        }
+        tasks[index].messages.append(
+            ConversationMessage(
+                sender: .user,
+                authorLabel: "You",
+                text: trimmed,
+                timestamp: now,
+                revisionTag: tasks[index].revisionCount
+            )
+        )
+        tasks[index].status = .revisionRequested
+        tasks[index].updatedAt = now
+        startSimulatedExecution(for: taskID, framework: tasks[index].preview?.framework ?? .nextjs, isRevision: true)
+        return tasks[index]
+    }
+
     func resetMockData() async {
         for job in simulationJobs.values {
             job.cancel()
@@ -400,6 +486,77 @@ final class MockPreviewService: PreviewServiceProtocol {
 
     func fetchPreviewDeployment(for taskID: UUID) async throws -> PreviewDeployment? {
         try await taskService.fetchTask(id: taskID)?.preview
+    }
+}
+
+@MainActor
+final class MockProjectExplorerService: ProjectExplorerServiceProtocol {
+    private var memories: [UUID: ProjectMemory] = [:]
+
+    func fetchTree(repositoryID: UUID, branch: String?) async throws -> (branch: String, entries: [RepoTreeEntry]) {
+        let resolvedBranch = branch ?? "main"
+        let sampleEntries = [
+            RepoTreeEntry(path: "src", type: "tree"),
+            RepoTreeEntry(path: "src/app", type: "tree"),
+            RepoTreeEntry(path: "src/app/page.tsx", type: "blob", size: 1420),
+            RepoTreeEntry(path: "src/components", type: "tree"),
+            RepoTreeEntry(path: "src/components/LoginForm.tsx", type: "blob", size: 2180),
+            RepoTreeEntry(path: "package.json", type: "blob", size: 680),
+            RepoTreeEntry(path: "AGENTHUB.md", type: "blob", size: 420)
+        ]
+        return (resolvedBranch, sampleEntries)
+    }
+
+    func fetchFileContent(repositoryID: UUID, branch: String?, path: String) async throws -> String {
+        switch path {
+        case "package.json":
+            return """
+            {
+              "name": "agenthub-project",
+              "private": true,
+              "scripts": {
+                "dev": "next dev",
+                "build": "next build",
+                "test": "vitest run"
+              }
+            }
+            """
+        case "AGENTHUB.md":
+            return "# Project Memory & Instructions\n- Primary AI engine: AntigravitySDKProvider\n- Never auto-merge to main."
+        default:
+            return "// Simulated preview of \(path) on branch \(branch ?? "main")\nexport default function Component() { return null; }"
+        }
+    }
+
+    func fetchBranches(repositoryID: UUID) async throws -> [RepoBranchInfo] {
+        [
+            RepoBranchInfo(name: "main", commitSHA: "a94e943", isProtected: true),
+            RepoBranchInfo(name: "agenthub/login-redesign-a1b2", commitSHA: "8f3c102", isProtected: false)
+        ]
+    }
+
+    func fetchProjectMemory(repositoryID: UUID) async throws -> ProjectMemory? {
+        memories[repositoryID] ?? ProjectMemory(
+            id: UUID(),
+            repositoryID: repositoryID,
+            summary: "Next.js + Tailwind UI. Keep auth state isolated and validate all forms before commit.",
+            architectureNotes: "Use server actions for mutations; run npm test before publishing preview.",
+            preferences: ["AntigravitySDKProvider primary", "Explicit PR approval"],
+            updatedAt: Date()
+        )
+    }
+
+    func saveProjectMemory(repositoryID: UUID, summary: String, architectureNotes: String?) async throws -> ProjectMemory {
+        let updated = ProjectMemory(
+            id: memories[repositoryID]?.id ?? UUID(),
+            repositoryID: repositoryID,
+            summary: summary,
+            architectureNotes: architectureNotes,
+            preferences: memories[repositoryID]?.preferences ?? [],
+            updatedAt: Date()
+        )
+        memories[repositoryID] = updated
+        return updated
     }
 }
 

@@ -13,6 +13,7 @@ import {
   commitWorkingTree,
   prepareIsolatedWorkspace,
   pushFeatureBranch,
+  rollbackFeatureBranch,
 } from "./git-workspace.mjs";
 import { createGitHubPullRequest, mintGitHubInstallationToken } from "./github-app.mjs";
 import { runVerificationPipeline } from "./command-runner.mjs";
@@ -36,6 +37,7 @@ export async function executeWorkerTask({
     collectWorkingTreeChanges,
     commitWorkingTree,
     pushFeatureBranch,
+    rollbackFeatureBranch,
   },
 } = {}) {
   if (!taskId) {
@@ -73,7 +75,7 @@ export async function executeWorkerTask({
   try {
     // 1. Receive task securely
     const bundle = await supabaseClient.fetchTaskBundle(taskId);
-    const { task, repository, installation, messages } = bundle;
+    const { task, repository, installation, messages, projectMemory } = bundle;
 
     if (await abortIfCancelled()) return { status: "CANCELLED" };
 
@@ -111,7 +113,7 @@ export async function executeWorkerTask({
       secretRedactionList,
     );
 
-    const isRevisionOrPush = action === "revise" || action === "push" || action === "create_pr";
+    const isRevisionOrPush = ["revise", "retry", "answer_question", "rollback", "push", "create_pr"].includes(action);
     const prep = await workspaceOps.prepareIsolatedWorkspace({
       workspaceRoot,
       taskId,
@@ -122,6 +124,28 @@ export async function executeWorkerTask({
       accessToken,
     });
     workspaceDir = prep.workspaceDir;
+
+    if (action === "rollback") {
+      const rb = await (workspaceOps.rollbackFeatureBranch ?? rollbackFeatureBranch)({
+        workspaceDir,
+        cloneUrl,
+        featureBranch: task.feature_branch,
+        baseBranch: task.base_branch,
+        accessToken,
+      });
+      await supabaseClient.emitCallback(
+        {
+          task_id: taskId,
+          status: "REVIEW_REQUIRED",
+          progress: 0.78,
+          rollback_commit_sha: rb.rollbackCommitSha,
+          last_checkpoint_stage: "ROLLED_BACK",
+          logs: [{ stage: "REVIEW_REQUIRED", severity: "PASS", message: `Safely reverted latest commit on ${task.feature_branch} (${rb.rollbackCommitSha}).` }],
+        },
+        secretRedactionList,
+      );
+      return { status: "REVIEW_REQUIRED", rollbackCommitSha: rb.rollbackCommitSha };
+    }
 
     // Handle Push & PR creation actions explicitly
     if (action === "push") {
@@ -181,12 +205,25 @@ export async function executeWorkerTask({
 
     if (await abortIfCancelled()) return { status: "CANCELLED" };
 
-    // 4. Load project instructions, repo file list, and framework detection
-    const [repoFiles, instructionsText, frameworkInfo] = await Promise.all([
+    // 4. Load project instructions, persistent project memory, repo file list, and framework detection
+    const [repoFiles, rawInstructionsText, frameworkInfo] = await Promise.all([
       listRepoFiles(workspaceDir),
       loadProjectInstructions(workspaceDir),
       detectFrameworkAndCommands(workspaceDir),
     ]);
+
+    const memorySection = projectMemory
+      ? [
+          "--- Persistent Project Memory ---",
+          projectMemory.summary ? `Summary: ${projectMemory.summary}` : "",
+          projectMemory.conventions ? `Conventions: ${projectMemory.conventions}` : "",
+          Array.isArray(projectMemory.recent_decisions) && projectMemory.recent_decisions.length > 0
+            ? `Recent Decisions:\n- ${projectMemory.recent_decisions.join("\n- ")}`
+            : "",
+        ].filter(Boolean).join("\n")
+      : "";
+
+    const instructionsText = [memorySection, rawInstructionsText].filter(Boolean).join("\n\n");
 
     // 5. Execute primary/selected AI coding provider (default: AntigravitySDKProvider)
     let activeProviderKind = task.provider_kind || "AntigravitySDKProvider";
@@ -248,6 +285,23 @@ export async function executeWorkerTask({
       } else {
         throw primaryError;
       }
+    }
+
+    if (providerResult.agentQuestion) {
+      await supabaseClient.emitCallback(
+        {
+          task_id: taskId,
+          status: "REVIEW_REQUIRED",
+          last_checkpoint_stage: "WAITING_FOR_INPUT",
+          agent_question: {
+            question: String(providerResult.agentQuestion),
+            context: `Task #${task.display_number ?? ""} on ${task.feature_branch}`,
+          },
+          logs: [{ stage: "CODING", severity: "INFO", message: `Agent asked: ${providerResult.agentQuestion}` }],
+        },
+        secretRedactionList,
+      );
+      return { status: "WAITING_FOR_INPUT", question: providerResult.agentQuestion };
     }
 
     if (await abortIfCancelled()) return { status: "CANCELLED" };
@@ -358,15 +412,25 @@ export async function executeWorkerTask({
       return { status: "FAILED", preview, testSummary };
     }
 
+    const updatedDecisions = Array.isArray(projectMemory?.recent_decisions)
+      ? [...projectMemory.recent_decisions.slice(-4), `${task.title}: ${providerResult.summary ?? "Completed"}`]
+      : [`${task.title}: ${providerResult.summary ?? "Completed"}`];
+
     await supabaseClient.emitCallback(
       {
         task_id: taskId,
         status: "REVIEW_REQUIRED",
         progress: 0.80,
+        last_checkpoint_stage: "REVIEW_REQUIRED",
         provider_kind: activeProviderKind,
         fallback_from_provider: fallbackFromProvider,
         changed_files: changedFiles,
         preview,
+        project_memory_update: {
+          summary: projectMemory?.summary || `Active ${frameworkInfo.framework} repository (${task.repository_name}).`,
+          conventions: projectMemory?.conventions || "",
+          recent_decisions: updatedDecisions,
+        },
         logs: [{ stage: "REVIEW_REQUIRED", severity: "PASS", message: "Task ready for user review." }],
       },
       secretRedactionList,

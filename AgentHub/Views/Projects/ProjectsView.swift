@@ -85,6 +85,10 @@ struct ProjectsView: View {
 struct ProjectDetailView: View {
     let environment: AppEnvironment
     @State var repository: RepositoryProject
+    @State private var memorySummaryDraft: String = ""
+    @State private var memoryNotesDraft: String = ""
+    @State private var isSavingMemory = false
+    @State private var memoryStatusMessage: String?
 
     private var tasks: [AgentTask] {
         environment.taskService.tasks
@@ -155,6 +159,87 @@ struct ProjectDetailView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(AppTheme.accent)
+
+                        NavigationLink {
+                            ProjectFileExplorerView(environment: environment, repository: repository)
+                        } label: {
+                            HStack {
+                                Label("Browse Repository Files & Branches", systemImage: "folder.badge.gearshape")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.bold))
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                SectionCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("Persistent Project Memory", systemImage: "brain.head.profile")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer()
+                            if isSavingMemory {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+
+                        Text("Shared across coding tasks on \(repository.name) so Antigravity & Gemini preserve project conventions.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+
+                        TextField("Project architecture & conventions summary...", text: $memorySummaryDraft, axis: .vertical)
+                            .lineLimit(2...5)
+                            .font(.subheadline)
+                            .padding(10)
+                            .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        TextField("Important conventions or test commands...", text: $memoryNotesDraft, axis: .vertical)
+                            .lineLimit(2...4)
+                            .font(.caption)
+                            .padding(10)
+                            .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        HStack {
+                            if let memoryStatusMessage {
+                                Text(memoryStatusMessage)
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.success)
+                            }
+                            Spacer()
+                            Button("Save Memory") {
+                                Task {
+                                    isSavingMemory = true
+                                    defer { isSavingMemory = false }
+                                    do {
+                                        let saved = try await environment.explorerService.saveProjectMemory(
+                                            repositoryID: repository.id,
+                                            summary: memorySummaryDraft,
+                                            architectureNotes: memoryNotesDraft.isEmpty ? nil : memoryNotesDraft
+                                        )
+                                        memorySummaryDraft = saved.summary
+                                        memoryNotesDraft = saved.architectureNotes ?? ""
+                                        memoryStatusMessage = "Saved to project memory"
+                                    } catch {
+                                        memoryStatusMessage = error.localizedDescription
+                                    }
+                                }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(AppTheme.inkButton, in: Capsule())
+                            .foregroundStyle(.white)
+                            .disabled(isSavingMemory)
+                        }
                     }
                 }
 
@@ -184,5 +269,11 @@ struct ProjectDetailView: View {
         .background(AppTheme.canvasBackground)
         .navigationTitle(repository.name)
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            if let memory = try? await environment.explorerService.fetchProjectMemory(repositoryID: repository.id) {
+                memorySummaryDraft = memory.summary
+                memoryNotesDraft = memory.architectureNotes ?? ""
+            }
+        }
     }
 }

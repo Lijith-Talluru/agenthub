@@ -166,6 +166,21 @@ final class SupabaseHTTPClient {
         return try decoder.decode(T.self, from: data)
     }
 
+    func restUpsert<Body: Encodable, T: Decodable>(_ path: String, onConflict: String, body: Body) async throws -> T {
+        guard let base = baseURL, isConfigured else { throw SupabaseClientError.notConfigured }
+        let token = try await validAccessToken()
+        var components = URLComponents(url: base.appending(path: "rest/v1/\(path)"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "on_conflict", value: onConflict)]
+        let data = try await sendRawRequest(
+            url: components.url!,
+            method: "POST",
+            body: try encoder.encode(body),
+            bearerToken: token,
+            extraHeaders: ["Prefer": "resolution=merge-duplicates,return=representation"]
+        )
+        return try decoder.decode(T.self, from: data)
+    }
+
     func restPatch<Body: Encodable, T: Decodable>(_ path: String, queryItems: [URLQueryItem], body: Body) async throws -> T {
         guard let base = baseURL, isConfigured else { throw SupabaseClientError.notConfigured }
         let token = try await validAccessToken()

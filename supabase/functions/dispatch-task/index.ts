@@ -1,12 +1,13 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
 
-type DispatchAction = "start" | "revise" | "push" | "create_pr" | "cancel";
+type DispatchAction = "start" | "revise" | "push" | "create_pr" | "cancel" | "retry" | "rollback" | "answer_question";
 
 interface DispatchPayload {
   task_id: string;
   action: DispatchAction;
   feedback?: string;
+  question_id?: string;
   pr_title?: string;
   pr_body?: string;
 }
@@ -127,6 +128,68 @@ Deno.serve(async (req: Request) => {
     if (!["PUSHING", "APPROVED"].includes(String(task.status))) {
       return errorResponse("Task must be pushed or approved before opening a Pull Request.", 409);
     }
+  }
+
+  if (body.action === "retry") {
+    if (!["FAILED", "CANCELLED"].includes(String(task.status))) {
+      return errorResponse(`Retry is only allowed for FAILED or CANCELLED tasks (current: ${task.status}).`, 409);
+    }
+    const nextRetry = Number(task.retry_count ?? 0) + 1;
+    const { error: retryErr } = await supabase
+      .from("tasks")
+      .update({
+        status: "QUEUED",
+        cancel_requested: false,
+        error_message: null,
+        retry_count: nextRetry,
+        progress: 0.08,
+      })
+      .eq("id", task.id);
+    if (retryErr) return errorResponse(retryErr.message, 400);
+  }
+
+  if (body.action === "rollback") {
+    if (!["REVIEW_REQUIRED", "APPROVED", "PUSHING", "PR_CREATED", "FAILED"].includes(String(task.status))) {
+      return errorResponse(`Cannot rollback task while in ${task.status} state.`, 409);
+    }
+    if (task.feature_branch === task.base_branch || ["main", "master"].includes(String(task.feature_branch))) {
+      return errorResponse("Protected base branch cannot be rolled back automatically.", 403);
+    }
+    await supabase.from("task_messages").insert({
+      task_id: task.id,
+      user_id: userData.user.id,
+      sender: "system",
+      author_label: "Rollback",
+      body: `Requested safe rollback of feature branch ${task.feature_branch}.`,
+      revision_tag: Number(task.revision_count ?? 1),
+    });
+  }
+
+  if (body.action === "answer_question") {
+    const reply = (body.feedback ?? "").trim();
+    if (!reply) return errorResponse("Answer text is required.", 400);
+    if (body.question_id) {
+      await supabase
+        .from("agent_questions")
+        .update({
+          user_reply: reply,
+          status: "ANSWERED",
+          answered_at: new Date().toISOString(),
+        })
+        .eq("id", body.question_id);
+    }
+    await supabase.from("task_messages").insert({
+      task_id: task.id,
+      user_id: userData.user.id,
+      sender: "user",
+      author_label: "You",
+      body: reply,
+      revision_tag: Number(task.revision_count ?? 1),
+    });
+    await supabase
+      .from("tasks")
+      .update({ status: "REVISION_REQUESTED", progress: 0.35 })
+      .eq("id", task.id);
   }
 
   // Dispatch external GitHub Actions Cloud Worker (Phase 3 executes inside the runner, never here).

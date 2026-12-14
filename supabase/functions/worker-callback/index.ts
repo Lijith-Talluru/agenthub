@@ -55,6 +55,8 @@ Deno.serve(async (req: Request) => {
   if (payload.provider_kind) updates.provider_kind = payload.provider_kind;
   if (payload.fallback_from_provider) updates.fallback_from_provider = payload.fallback_from_provider;
   if (payload.commit_sha) updates.commit_sha = payload.commit_sha;
+  if (payload.rollback_commit_sha) updates.rollback_commit_sha = payload.rollback_commit_sha;
+  if (payload.last_checkpoint_stage) updates.last_checkpoint_stage = payload.last_checkpoint_stage;
   if (typeof payload.pull_request_number === "number") updates.pull_request_number = payload.pull_request_number;
   if (payload.pull_request_url) updates.pull_request_url = payload.pull_request_url;
   if (payload.error_message !== undefined) updates.error_message = payload.error_message;
@@ -182,6 +184,42 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  if (payload.project_memory_update && typeof payload.project_memory_update === "object") {
+    const mem = payload.project_memory_update as Record<string, unknown>;
+    await supabase.from("project_memories").upsert(
+      {
+        user_id: task.user_id,
+        repository_id: task.repository_id,
+        summary: String(mem.summary ?? ""),
+        conventions: String(mem.conventions ?? ""),
+        recent_decisions: Array.isArray(mem.recent_decisions) ? mem.recent_decisions : [],
+      },
+      { onConflict: "user_id,repository_id" },
+    );
+  }
+
+  if (payload.agent_question && typeof payload.agent_question === "object") {
+    const q = payload.agent_question as Record<string, unknown>;
+    await supabase.from("agent_questions").insert({
+      task_id: taskId,
+      user_id: task.user_id,
+      question: String(q.question ?? ""),
+      context: String(q.context ?? ""),
+      status: "PENDING",
+    });
+    await supabase.from("notifications").insert({
+      user_id: task.user_id,
+      task_id: taskId,
+      category: "AGENT_NEEDS_INPUT",
+      title: String(q.question ?? "Agent needs your input"),
+      subtitle: `${task.repository_name} · ${task.title}`,
+      body: String(q.context ?? "Open AgentHub to reply."),
+      project_name: task.repository_name,
+      provider_kind: String(payload.provider_kind ?? task.provider_kind),
+      metadata_badge: "Input Needed",
+    });
+  }
+
   if (payload.status === "REVIEW_REQUIRED" && task.status !== "REVIEW_REQUIRED") {
     await supabase.from("task_messages").insert({
       task_id: taskId,
@@ -192,6 +230,17 @@ Deno.serve(async (req: Request) => {
       revision_tag: Number(task.revision_count ?? 1),
       related_preview_url: previewUrlToAttach,
     });
+    await supabase.from("notifications").insert({
+      user_id: task.user_id,
+      task_id: taskId,
+      category: "TASK_APPROVAL",
+      title: `${task.title} is ready!`,
+      subtitle: `${task.repository_name} · Revision #${task.revision_count ?? 1}`,
+      body: previewUrlToAttach ? "Preview ready for review." : "Code changes and tests ready for review.",
+      project_name: task.repository_name,
+      provider_kind: String(payload.provider_kind ?? task.provider_kind),
+      metadata_badge: previewUrlToAttach ? "Preview Ready" : "Review",
+    });
   } else if (payload.status === "PR_CREATED" && payload.pull_request_number && task.status !== "PR_CREATED") {
     await supabase.from("task_messages").insert({
       task_id: taskId,
@@ -201,6 +250,29 @@ Deno.serve(async (req: Request) => {
       body: `Pull Request #${payload.pull_request_number} created against ${task.base_branch}. Merging into ${task.base_branch} requires your explicit approval.`,
       revision_tag: Number(task.revision_count ?? 1),
       related_preview_url: previewUrlToAttach,
+    });
+    await supabase.from("notifications").insert({
+      user_id: task.user_id,
+      task_id: taskId,
+      category: "AGENT_COMPLETED",
+      title: `PR #${payload.pull_request_number} opened`,
+      subtitle: task.repository_name,
+      body: `Branch ${task.feature_branch} pushed. Merge awaits explicit approval.`,
+      project_name: task.repository_name,
+      provider_kind: String(payload.provider_kind ?? task.provider_kind),
+      metadata_badge: `PR #${payload.pull_request_number}`,
+    });
+  } else if (payload.status === "FAILED" && task.status !== "FAILED") {
+    await supabase.from("notifications").insert({
+      user_id: task.user_id,
+      task_id: taskId,
+      category: "AGENT_FAILED",
+      title: `${task.title} failed`,
+      subtitle: task.repository_name,
+      body: String(payload.error_message ?? "Cloud worker execution failed."),
+      project_name: task.repository_name,
+      provider_kind: String(payload.provider_kind ?? task.provider_kind),
+      metadata_badge: "Failed",
     });
   }
 

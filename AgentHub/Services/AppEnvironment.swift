@@ -18,7 +18,10 @@ final class TaskStore: TaskServiceProtocol {
     private let liveService: SupabaseTaskService
     private let isLiveProvider: () -> Bool
 
-    private(set) var tasks: [AgentTask]
+    private(set) var tasks: [AgentTask] {
+        didSet { onTasksSynced?(tasks) }
+    }
+    @ObservationIgnored var onTasksSynced: (([AgentTask]) -> Void)?
 
     init(
         mockService: MockTaskService,
@@ -86,6 +89,24 @@ final class TaskStore: TaskServiceProtocol {
 
     func cancelTask(taskID: UUID) async throws -> AgentTask {
         let updated = try await activeService.cancelTask(taskID: taskID)
+        upsertLocalCache(updated)
+        return updated
+    }
+
+    func retryTask(taskID: UUID) async throws -> AgentTask {
+        let updated = try await activeService.retryTask(taskID: taskID)
+        upsertLocalCache(updated)
+        return updated
+    }
+
+    func rollbackTask(taskID: UUID) async throws -> AgentTask {
+        let updated = try await activeService.rollbackTask(taskID: taskID)
+        upsertLocalCache(updated)
+        return updated
+    }
+
+    func answerQuestion(taskID: UUID, questionID: UUID, reply: String) async throws -> AgentTask {
+        let updated = try await activeService.answerQuestion(taskID: taskID, questionID: questionID, reply: reply)
         upsertLocalCache(updated)
         return updated
     }
@@ -165,6 +186,48 @@ final class PreviewStore: PreviewServiceProtocol {
 
 @MainActor
 @Observable
+final class ProjectExplorerStore: ProjectExplorerServiceProtocol {
+    private let mockService: MockProjectExplorerService
+    private let liveService: SupabaseProjectExplorerService
+    private let isLiveProvider: () -> Bool
+
+    init(
+        mockService: MockProjectExplorerService,
+        liveService: SupabaseProjectExplorerService,
+        isLiveProvider: @escaping () -> Bool
+    ) {
+        self.mockService = mockService
+        self.liveService = liveService
+        self.isLiveProvider = isLiveProvider
+    }
+
+    func fetchTree(repositoryID: UUID, branch: String?) async throws -> (branch: String, entries: [RepoTreeEntry]) {
+        try await (isLiveProvider() ? liveService : mockService).fetchTree(repositoryID: repositoryID, branch: branch)
+    }
+
+    func fetchFileContent(repositoryID: UUID, branch: String?, path: String) async throws -> String {
+        try await (isLiveProvider() ? liveService : mockService).fetchFileContent(repositoryID: repositoryID, branch: branch, path: path)
+    }
+
+    func fetchBranches(repositoryID: UUID) async throws -> [RepoBranchInfo] {
+        try await (isLiveProvider() ? liveService : mockService).fetchBranches(repositoryID: repositoryID)
+    }
+
+    func fetchProjectMemory(repositoryID: UUID) async throws -> ProjectMemory? {
+        try await (isLiveProvider() ? liveService : mockService).fetchProjectMemory(repositoryID: repositoryID)
+    }
+
+    func saveProjectMemory(repositoryID: UUID, summary: String, architectureNotes: String?) async throws -> ProjectMemory {
+        try await (isLiveProvider() ? liveService : mockService).saveProjectMemory(
+            repositoryID: repositoryID,
+            summary: summary,
+            architectureNotes: architectureNotes
+        )
+    }
+}
+
+@MainActor
+@Observable
 final class AppEnvironment {
     let supabaseClient: SupabaseHTTPClient
     let mockTaskService: MockTaskService
@@ -173,8 +236,13 @@ final class AppEnvironment {
     let repositoryService: RepositoryStore
     let providerRegistry: CodingProviderRegistryProtocol
     let previewService: PreviewStore
+    let explorerService: ProjectExplorerStore
     let aiUsageStore: AIUsageStore
     let notificationStore: NotificationCenterStore
+    let notificationManager: AgentHubNotificationManager
+    #if canImport(ActivityKit)
+    private let liveActivityCoordinator = LiveActivityCoordinator()
+    #endif
 
     var settings: BackendReadinessSettings {
         didSet {
@@ -209,12 +277,14 @@ final class AppEnvironment {
         self.supabaseClient = supabaseClient
         self.aiUsageStore = aiUsageStore
         self.notificationStore = notificationStore
+        self.notificationManager = AgentHubNotificationManager()
         self.supabaseClient.projectURLString = settings.supabaseProjectURL
         self.supabaseClient.publishableKey = settings.supabaseAnonKeyPlaceholder
 
         let liveTasks = SupabaseTaskService(client: supabaseClient)
         let liveRepos = SupabaseRepositoryService(client: supabaseClient)
         let livePreviews = SupabasePreviewService(client: supabaseClient)
+        let liveExplorer = SupabaseProjectExplorerService(client: supabaseClient)
 
         var liveCheck: () -> Bool = { false }
         let store = TaskStore(mockService: mockTaskService, liveService: liveTasks, isLiveProvider: { liveCheck() })
@@ -224,14 +294,36 @@ final class AppEnvironment {
             liveService: livePreviews,
             isLiveProvider: { liveCheck() }
         )
+        let expStore = ProjectExplorerStore(
+            mockService: MockProjectExplorerService(),
+            liveService: liveExplorer,
+            isLiveProvider: { liveCheck() }
+        )
 
         self.taskService = store
         self.repositoryService = repoStore
         self.previewService = prevStore
+        self.explorerService = expStore
 
         liveCheck = { [weak self] in
             self?.isLiveSupabaseActive ?? false
         }
+
+        store.onTasksSynced = { [weak self] updatedTasks in
+            self?.syncSharedSnapshots(for: updatedTasks)
+        }
+        self.notificationManager.configure(environment: self)
+        self.syncSharedSnapshots(for: store.tasks)
+    }
+
+    func syncSharedSnapshots(for tasks: [AgentTask]) {
+        let snapshot = WidgetSnapshotFactory.buildSnapshot(tasks: tasks, usageStore: aiUsageStore, state: .ready)
+        AppGroupSnapshotStore.save(snapshot)
+        #if canImport(ActivityKit)
+        Task { @MainActor in
+            await liveActivityCoordinator.sync(tasks: tasks)
+        }
+        #endif
     }
 
     func startNewTask(for repository: RepositoryProject? = nil) {

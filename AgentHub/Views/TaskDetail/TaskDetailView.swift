@@ -10,6 +10,9 @@ struct TaskDetailView: View {
     @State private var viewModel: TaskDetailViewModel
     @State private var mode: DetailMode
     @State private var isShowingFullLogs = false
+    @State private var speechService = SpeechPromptService()
+    @State private var questionReplyDraft: String = ""
+    @State private var isConfirmingRollback = false
     @FocusState private var isChatInputFocused: Bool
 
     init(environment: AppEnvironment, taskID: UUID, initialMode: DetailMode? = nil) {
@@ -80,6 +83,14 @@ struct TaskDetailView: View {
                 }
                 .sheet(isPresented: $viewModel.isShowingPRSheet) {
                     pullRequestSheet(task)
+                }
+                .alert("Rollback Feature Branch?", isPresented: $isConfirmingRollback) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Rollback Latest Commit", role: .destructive) {
+                        Task { await viewModel.rollbackTask() }
+                    }
+                } message: {
+                    Text("This reverts the latest commit on `\(task.featureBranch)` only. Your base branch `\(task.baseBranch)` remains untouched.")
                 }
                 .task(id: "\(task.status.rawValue)-\(environment.isLiveSupabaseActive)") {
                     await viewModel.refreshTask()
@@ -180,6 +191,19 @@ struct TaskDetailView: View {
                     InkPillButton(title: "View Details", trailingSymbol: "arrow.right") {
                         withAnimation(.easeInOut(duration: 0.25)) {
                             mode = .chat
+                        }
+                    }
+
+                    if task.status == .failed || task.status == .cancelled {
+                        Button {
+                            Task { await viewModel.retryTask() }
+                        } label: {
+                            Label("Retry Task", systemImage: "arrow.clockwise.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(AppTheme.sakuraBubble, in: Capsule())
+                                .foregroundStyle(AppTheme.textPrimary)
                         }
                     }
                 }
@@ -290,8 +314,16 @@ struct TaskDetailView: View {
                         chatBubbleRow(msg)
                     }
 
+                    ForEach(task.pendingQuestions.filter(\.isPending)) { question in
+                        agentQuestionCard(question)
+                    }
+
                     if task.status == .reviewRequired {
                         reviewActionCard(task)
+                    }
+
+                    if task.status == .failed || task.status == .cancelled {
+                        failedRetryCard(task)
                     }
 
                     if task.status == .approved || task.status == .pushing || task.status == .prCreated || task.status == .completed {
@@ -452,6 +484,21 @@ struct TaskDetailView: View {
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textSecondary)
 
+                if task.featureBranch != task.baseBranch,
+                   task.featureBranch != "main",
+                   task.featureBranch != "master",
+                   task.commitSHA != nil {
+                    Button(role: .destructive) {
+                        isConfirmingRollback = true
+                    } label: {
+                        Label("Safe Rollback on \(task.featureBranch)", systemImage: "arrow.uturn.backward.circle")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(AppTheme.subtleSurface, in: Capsule())
+                    }
+                }
+
                 if task.status == .approved {
                     InkPillButton(title: "Approve Commit & Push", trailingSymbol: "arrow.up.circle.fill") {
                         Task { await viewModel.approveAndPush() }
@@ -481,8 +528,90 @@ struct TaskDetailView: View {
         }
     }
 
+    private func agentQuestionCard(_ question: AgentQuestion) -> some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Agent Needs Your Input", systemImage: "questionmark.bubble.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.mutedVermilion)
+
+                Text(question.questionText)
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.textPrimary)
+
+                if let context = question.contextSummary {
+                    Text(context)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Reply to resume task...", text: $questionReplyDraft)
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    Button("Send") {
+                        let reply = questionReplyDraft
+                        questionReplyDraft = ""
+                        Task { await viewModel.answerQuestion(questionID: question.id, reply: reply) }
+                    }
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(AppTheme.inkButton, in: Capsule())
+                    .foregroundStyle(.white)
+                    .disabled(questionReplyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func failedRetryCard(_ task: AgentTask) -> some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Task Recovery & Safe Retry", systemImage: "arrow.clockwise.circle")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.danger)
+
+                if let err = task.errorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+
+                if let stage = task.lastCheckpointStage {
+                    Text("Last checkpoint: \(stage) · Retries: \(task.retryCount)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(AppTheme.textMuted)
+                }
+
+                InkPillButton(title: "Retry From Last Checkpoint", trailingSymbol: "arrow.clockwise") {
+                    Task { await viewModel.retryTask() }
+                }
+            }
+        }
+    }
+
     private func chatComposerBar(_ task: AgentTask) -> some View {
         HStack(spacing: 10) {
+            Button {
+                Task {
+                    let prefix = viewModel.revisionInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    await speechService.toggleRecording { transcript in
+                        viewModel.revisionInputText = prefix.isEmpty ? transcript : "\(prefix) \(transcript)"
+                    }
+                }
+            } label: {
+                Image(systemName: speechService.isRecording ? "stop.circle.fill" : "mic.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(speechService.isRecording ? .white : AppTheme.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .background(speechService.isRecording ? AppTheme.mutedVermilion : Color.white, in: Circle())
+                    .overlay(Circle().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
+            }
+
             TextField("Type a message...", text: $viewModel.revisionInputText)
                 .focused($isChatInputFocused)
                 .font(.subheadline)

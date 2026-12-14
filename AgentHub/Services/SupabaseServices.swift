@@ -56,6 +56,9 @@ struct SupabaseTaskRow: Codable, Sendable {
     let pullRequestNumber: Int?
     let pullRequestURL: String?
     let errorMessage: String?
+    let retryCount: Int?
+    let lastCheckpointStage: String?
+    let rollbackCommitSHA: String?
     let createdAt: Date
     let updatedAt: Date
 
@@ -73,6 +76,9 @@ struct SupabaseTaskRow: Codable, Sendable {
         case pullRequestNumber = "pull_request_number"
         case pullRequestURL = "pull_request_url"
         case errorMessage = "error_message"
+        case retryCount = "retry_count"
+        case lastCheckpointStage = "last_checkpoint_stage"
+        case rollbackCommitSHA = "rollback_commit_sha"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -82,7 +88,8 @@ struct SupabaseTaskRow: Codable, Sendable {
         logs: [ExecutionLogEntry] = [],
         changedFiles: [CodeChangeFile] = [],
         testSummary: TestRunSummary? = nil,
-        preview: PreviewDeployment? = nil
+        preview: PreviewDeployment? = nil,
+        pendingQuestions: [AgentQuestion] = []
     ) -> AgentTask {
         AgentTask(
             id: id,
@@ -107,7 +114,70 @@ struct SupabaseTaskRow: Codable, Sendable {
             commitSHA: commitSHA,
             pullRequestNumber: pullRequestNumber,
             pullRequestURL: pullRequestURL.flatMap(URL.init(string:)),
-            errorMessage: errorMessage
+            errorMessage: errorMessage,
+            retryCount: retryCount ?? 0,
+            lastCheckpointStage: lastCheckpointStage,
+            rollbackCommitSHA: rollbackCommitSHA,
+            pendingQuestions: pendingQuestions
+        )
+    }
+}
+
+struct SupabaseAgentQuestionRow: Codable, Sendable {
+    let id: UUID
+    let taskID: UUID
+    let question: String
+    let context: String?
+    let status: String
+    let userReply: String?
+    let createdAt: Date
+    let answeredAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id, question, context, status
+        case taskID = "task_id"
+        case userReply = "user_reply"
+        case createdAt = "created_at"
+        case answeredAt = "answered_at"
+    }
+
+    func toDomain() -> AgentQuestion {
+        AgentQuestion(
+            id: id,
+            taskID: taskID,
+            questionText: question,
+            contextSummary: context?.isEmpty == true ? nil : context,
+            status: status,
+            userReply: userReply,
+            createdAt: createdAt,
+            answeredAt: answeredAt
+        )
+    }
+}
+
+struct SupabaseProjectMemoryRow: Codable, Sendable {
+    let id: UUID
+    let repositoryID: UUID
+    let summary: String
+    let conventions: String?
+    let recentDecisions: [String]?
+    let updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id, summary, conventions
+        case repositoryID = "repository_id"
+        case recentDecisions = "recent_decisions"
+        case updatedAt = "updated_at"
+    }
+
+    func toDomain() -> ProjectMemory {
+        ProjectMemory(
+            id: id,
+            repositoryID: repositoryID,
+            summary: summary,
+            architectureNotes: conventions?.isEmpty == true ? nil : conventions,
+            preferences: recentDecisions ?? [],
+            updatedAt: updatedAt
         )
     }
 }
@@ -431,19 +501,28 @@ final class SupabaseTaskService: TaskServiceProtocol {
                 URLQueryItem(name: "limit", value: "1")
             ]
         )
+        async let questionsFetch: [SupabaseAgentQuestionRow] = client.restGet(
+            "agent_questions",
+            queryItems: [
+                URLQueryItem(name: "task_id", value: "eq.\(id.uuidString)"),
+                URLQueryItem(name: "order", value: "created_at.desc")
+            ]
+        )
 
         let messages = (try? await messagesFetch.map { $0.toDomain() }) ?? []
         let logs = (try? await logsFetch.map { $0.toDomain() }) ?? []
         let preview = (try? await previewsFetch.first?.toDomain(repoName: row.repositoryName))
         let changes = (try? await changesFetch.map { $0.toDomain() }) ?? []
         let testSummary = (try? await testsFetch.first?.toDomain())
+        let questions = (try? await questionsFetch.map { $0.toDomain() }) ?? []
 
         return row.toDomain(
             messages: messages,
             logs: logs,
             changedFiles: changes,
             testSummary: testSummary,
-            preview: preview
+            preview: preview,
+            pendingQuestions: questions
         )
     }
 
@@ -575,6 +654,46 @@ final class SupabaseTaskService: TaskServiceProtocol {
         return refreshed
     }
 
+    func retryTask(taskID: UUID) async throws -> AgentTask {
+        let _: DispatchResponse = try await client.invokeFunction(
+            "dispatch-task",
+            body: DispatchRequest(task_id: taskID, action: "retry", feedback: nil, pr_title: nil, pr_body: nil)
+        )
+        guard let refreshed = try await fetchTask(id: taskID) else {
+            throw SupabaseClientError.invalidResponse
+        }
+        return refreshed
+    }
+
+    func rollbackTask(taskID: UUID) async throws -> AgentTask {
+        let _: DispatchResponse = try await client.invokeFunction(
+            "dispatch-task",
+            body: DispatchRequest(task_id: taskID, action: "rollback", feedback: nil, pr_title: nil, pr_body: nil)
+        )
+        guard let refreshed = try await fetchTask(id: taskID) else {
+            throw SupabaseClientError.invalidResponse
+        }
+        return refreshed
+    }
+
+    func answerQuestion(taskID: UUID, questionID: UUID, reply: String) async throws -> AgentTask {
+        let _: DispatchResponse = try await client.invokeFunction(
+            "dispatch-task",
+            body: DispatchRequest(
+                task_id: taskID,
+                action: "answer_question",
+                feedback: reply,
+                question_id: questionID,
+                pr_title: nil,
+                pr_body: nil
+            )
+        )
+        guard let refreshed = try await fetchTask(id: taskID) else {
+            throw SupabaseClientError.invalidResponse
+        }
+        return refreshed
+    }
+
     func resetMockData() async {
         // No-op on live Supabase backend.
     }
@@ -606,14 +725,133 @@ final class SupabasePreviewService: PreviewServiceProtocol {
     }
 }
 
+@MainActor
+final class SupabaseProjectExplorerService: ProjectExplorerServiceProtocol {
+    private let client: SupabaseHTTPClient
+
+    init(client: SupabaseHTTPClient) {
+        self.client = client
+    }
+
+    func fetchTree(repositoryID: UUID, branch: String?) async throws -> (branch: String, entries: [RepoTreeEntry]) {
+        struct Body: Encodable {
+            let repository_id: UUID
+            let action: String
+            let branch: String?
+        }
+        struct Response: Decodable {
+            let branch: String
+            let entries: [RepoTreeEntry]
+        }
+        let resp: Response = try await client.invokeFunction(
+            "github-files",
+            body: Body(repository_id: repositoryID, action: "tree", branch: branch)
+        )
+        return (resp.branch, resp.entries)
+    }
+
+    func fetchFileContent(repositoryID: UUID, branch: String?, path: String) async throws -> String {
+        struct Body: Encodable {
+            let repository_id: UUID
+            let action: String
+            let branch: String?
+            let path: String
+        }
+        struct Response: Decodable {
+            let content: String
+        }
+        let resp: Response = try await client.invokeFunction(
+            "github-files",
+            body: Body(repository_id: repositoryID, action: "file", branch: branch, path: path)
+        )
+        return resp.content
+    }
+
+    func fetchBranches(repositoryID: UUID) async throws -> [RepoBranchInfo] {
+        struct Body: Encodable {
+            let repository_id: UUID
+            let action: String
+        }
+        struct BranchDTO: Decodable {
+            let name: String
+            let sha: String
+            let protected: Bool
+        }
+        struct Response: Decodable {
+            let branches: [BranchDTO]
+        }
+        let resp: Response = try await client.invokeFunction(
+            "github-files",
+            body: Body(repository_id: repositoryID, action: "branches")
+        )
+        return resp.branches.map {
+            RepoBranchInfo(name: $0.name, commitSHA: $0.sha, isProtected: $0.protected)
+        }
+    }
+
+    func fetchProjectMemory(repositoryID: UUID) async throws -> ProjectMemory? {
+        let rows: [SupabaseProjectMemoryRow] = try await client.restGet(
+            "project_memories",
+            queryItems: [
+                URLQueryItem(name: "repository_id", value: "eq.\(repositoryID.uuidString)"),
+                URLQueryItem(name: "limit", value: "1")
+            ]
+        )
+        return rows.first?.toDomain()
+    }
+
+    func saveProjectMemory(repositoryID: UUID, summary: String, architectureNotes: String?) async throws -> ProjectMemory {
+        guard let userID = client.currentSession?.userID else {
+            throw SupabaseClientError.unauthenticated
+        }
+        struct UpsertBody: Encodable {
+            let user_id: UUID
+            let repository_id: UUID
+            let summary: String
+            let conventions: String
+        }
+        let rows: [SupabaseProjectMemoryRow] = try await client.restUpsert(
+            "project_memories",
+            onConflict: "user_id,repository_id",
+            body: UpsertBody(
+                user_id: userID,
+                repository_id: repositoryID,
+                summary: summary,
+                conventions: architectureNotes ?? ""
+            )
+        )
+        guard let saved = rows.first else {
+            throw SupabaseClientError.invalidResponse
+        }
+        return saved.toDomain()
+    }
+}
+
 private struct EmptyBody: Encodable {}
 
 private struct DispatchRequest: Encodable {
     let task_id: UUID
     let action: String
     let feedback: String?
+    let question_id: UUID?
     let pr_title: String?
     let pr_body: String?
+
+    init(
+        task_id: UUID,
+        action: String,
+        feedback: String?,
+        question_id: UUID? = nil,
+        pr_title: String?,
+        pr_body: String?
+    ) {
+        self.task_id = task_id
+        self.action = action
+        self.feedback = feedback
+        self.question_id = question_id
+        self.pr_title = pr_title
+        self.pr_body = pr_body
+    }
 }
 
 private struct DispatchResponse: Decodable {

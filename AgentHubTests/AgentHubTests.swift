@@ -216,4 +216,59 @@ final class AgentHubTests: XCTestCase {
             XCTAssertEqual(updated.defaultProvider, .gemini)
         }
     }
+
+    func testTaskRecoveryRetryRollbackAndQuestionWorkflow() async throws {
+        let env = AppEnvironment()
+        let repos = try await env.repositoryService.fetchRepositories()
+        let firstRepo = try XCTUnwrap(repos.first)
+
+        let created = try await env.taskService.submitNewTask(
+            NewTaskSubmission(
+                repository: firstRepo,
+                providerKind: .antigravitySDK,
+                selectedModel: "antigravity-agent-sdk-v1",
+                prompt: "Verify recovery & rollback path",
+                baseBranch: firstRepo.defaultBranch
+            )
+        )
+
+        let retried = try await env.taskService.retryTask(taskID: created.id)
+        XCTAssertEqual(retried.retryCount, 1)
+
+        let rolledBack = try await env.taskService.rollbackTask(taskID: created.id)
+        XCTAssertNotNil(rolledBack.rollbackCommitSHA)
+        XCTAssertEqual(rolledBack.status, .reviewRequired)
+
+        let questionID = UUID()
+        let answered = try await env.taskService.answerQuestion(
+            taskID: created.id,
+            questionID: questionID,
+            reply: "Default to monthly billing."
+        )
+        XCTAssertTrue(answered.messages.contains { $0.text == "Default to monthly billing." })
+    }
+
+    func testProjectExplorerAndMemoryPersistence() async throws {
+        let env = AppEnvironment()
+        let repos = try await env.repositoryService.fetchRepositories()
+        let firstRepo = try XCTUnwrap(repos.first)
+
+        let tree = try await env.explorerService.fetchTree(repositoryID: firstRepo.id, branch: nil)
+        XCTAssertFalse(tree.entries.isEmpty)
+
+        let fileText = try await env.explorerService.fetchFileContent(repositoryID: firstRepo.id, branch: "main", path: "AGENTHUB.md")
+        XCTAssertTrue(fileText.contains("AntigravitySDKProvider"))
+
+        let branches = try await env.explorerService.fetchBranches(repositoryID: firstRepo.id)
+        XCTAssertTrue(branches.contains { $0.isProtected })
+
+        let saved = try await env.explorerService.saveProjectMemory(
+            repositoryID: firstRepo.id,
+            summary: "Use Sakura Design Tokens everywhere",
+            architectureNotes: "Always keep main branch protected"
+        )
+        XCTAssertEqual(saved.summary, "Use Sakura Design Tokens everywhere")
+        let loaded = try await env.explorerService.fetchProjectMemory(repositoryID: firstRepo.id)
+        XCTAssertEqual(loaded?.summary, "Use Sakura Design Tokens everywhere")
+    }
 }

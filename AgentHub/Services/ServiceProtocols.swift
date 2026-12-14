@@ -37,7 +37,20 @@ protocol TaskServiceProtocol: AnyObject {
     func approveAndPush(taskID: UUID) async throws -> AgentTask
     func createPullRequest(taskID: UUID, title: String, body: String) async throws -> AgentTask
     func cancelTask(taskID: UUID) async throws -> AgentTask
+    func retryTask(taskID: UUID) async throws -> AgentTask
+    func rollbackTask(taskID: UUID) async throws -> AgentTask
+    func answerQuestion(taskID: UUID, questionID: UUID, reply: String) async throws -> AgentTask
     func resetMockData() async
+}
+
+/// Contract for browsing GitHub repository files, branches, and persistent project memory.
+@MainActor
+protocol ProjectExplorerServiceProtocol: AnyObject {
+    func fetchTree(repositoryID: UUID, branch: String?) async throws -> (branch: String, entries: [RepoTreeEntry])
+    func fetchFileContent(repositoryID: UUID, branch: String?, path: String) async throws -> String
+    func fetchBranches(repositoryID: UUID) async throws -> [RepoBranchInfo]
+    func fetchProjectMemory(repositoryID: UUID) async throws -> ProjectMemory?
+    func saveProjectMemory(repositoryID: UUID, summary: String, architectureNotes: String?) async throws -> ProjectMemory
 }
 
 /// Contract for listing connected GitHub App repositories and instructions.

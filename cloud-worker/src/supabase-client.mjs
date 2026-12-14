@@ -47,7 +47,11 @@ export class SupabaseWorkerClient {
       `task_messages?task_id=eq.${encodeURIComponent(taskId)}&order=created_at.asc`,
     );
 
-    return { task, repository, installation, messages };
+    const memories = await this.restGet(
+      `project_memories?repository_id=eq.${encodeURIComponent(task.repository_id)}&user_id=eq.${encodeURIComponent(task.user_id)}&limit=1`,
+    ).catch(() => []);
+
+    return { task, repository, installation, messages, projectMemory: memories[0] ?? null };
   }
 
   async isCancellationRequested(taskId) {

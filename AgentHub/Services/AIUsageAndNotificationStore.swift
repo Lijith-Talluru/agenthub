@@ -94,6 +94,81 @@ final class AIUsageStore {
         !(budget.stopNewTasksWhenReached && budget.isBudgetReached)
     }
 
+    func refreshFromSupabase(client: SupabaseHTTPClient) async {
+        guard client.isConfigured, client.currentSession != nil else { return }
+
+        struct UsageRecordDTO: Decodable {
+            let provider_kind: String
+            let tokens_used: Int?
+            let requests_count: Int
+            let estimated_cost_usd: Double?
+            let telemetry_available: Bool
+            let notes: String?
+            let created_at: Date
+        }
+
+        guard let rows: [UsageRecordDTO] = try? await client.restGet(
+            "ai_usage_records",
+            queryItems: [
+                URLQueryItem(name: "order", value: "created_at.desc"),
+                URLQueryItem(name: "limit", value: "200")
+            ]
+        ) else {
+            return
+        }
+
+        let now = Date()
+        let geminiRows = rows.filter { $0.provider_kind == CodingProviderKind.gemini.rawValue }
+        let antigravityRows = rows.filter { $0.provider_kind == CodingProviderKind.antigravitySDK.rawValue }
+
+        let geminiTelemetryRows = geminiRows.filter(\.telemetry_available)
+        let geminiTokens = geminiTelemetryRows.compactMap(\.tokens_used).reduce(0, +)
+        let geminiRequests = geminiRows.map(\.requests_count).reduce(0, +)
+        let geminiCost = geminiTelemetryRows.compactMap(\.estimated_cost_usd).reduce(0, +)
+
+        geminiUsage = AIProviderUsage(
+            providerKind: .gemini,
+            providerDisplayName: "Gemini",
+            apiTokensUsed: geminiTelemetryRows.isEmpty ? nil : geminiTokens,
+            apiTokensLimit: nil,
+            apiRequestsUsed: geminiRows.isEmpty ? nil : geminiRequests,
+            apiRequestsLimit: nil,
+            subscriptionUsagePercent: nil,
+            rateLimitStatus: geminiTelemetryRows.isEmpty ? "Usage unavailable" : "Recorded API telemetry",
+            resetTime: nil,
+            estimatedCostUSD: geminiTelemetryRows.isEmpty ? nil : geminiCost,
+            actualBilledCostUSD: nil,
+            healthState: geminiTelemetryRows.isEmpty ? .unavailable : .healthy,
+            historicalDailyTokens: [],
+            updatedAt: now
+        )
+
+        let agTelemetryRows = antigravityRows.filter(\.telemetry_available)
+        let agTokens = agTelemetryRows.compactMap(\.tokens_used).reduce(0, +)
+        let agRequests = antigravityRows.map(\.requests_count).reduce(0, +)
+        let agCost = agTelemetryRows.compactMap(\.estimated_cost_usd).reduce(0, +)
+
+        antigravityUsage = AIProviderUsage(
+            providerKind: .antigravitySDK,
+            providerDisplayName: "Antigravity",
+            apiTokensUsed: agTelemetryRows.isEmpty ? nil : agTokens,
+            apiTokensLimit: nil,
+            apiRequestsUsed: antigravityRows.isEmpty ? nil : agRequests,
+            apiRequestsLimit: nil,
+            subscriptionUsagePercent: nil,
+            rateLimitStatus: agTelemetryRows.isEmpty ? "Usage unavailable" : "Recorded SDK telemetry",
+            resetTime: nil,
+            estimatedCostUSD: agTelemetryRows.isEmpty ? nil : agCost,
+            actualBilledCostUSD: nil,
+            healthState: agTelemetryRows.isEmpty ? .unavailable : .healthy,
+            historicalDailyTokens: [],
+            updatedAt: now
+        )
+
+        let totalEstimated = (geminiTelemetryRows.isEmpty ? 0 : geminiCost) + (agTelemetryRows.isEmpty ? 0 : agCost)
+        budget.estimatedSpendUSD = totalEstimated
+    }
+
     /// Evaluates fallback only when explicitly enabled by the user. Never silently switches when disabled.
     func evaluateFallback(from requested: CodingProviderKind) -> (resolved: CodingProviderKind, notice: String?) {
         let currentStatus = providerStatuses.first(where: { $0.providerKind == requested })

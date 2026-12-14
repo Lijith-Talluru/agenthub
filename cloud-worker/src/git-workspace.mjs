@@ -194,3 +194,22 @@ export async function pushFeatureBranch({
   const { stdout: commitSha } = await runGit(["rev-parse", "--short", "HEAD"], { cwd: workspaceDir });
   return { pushed: true, commitSha };
 }
+
+export async function rollbackFeatureBranch({
+  workspaceDir,
+  cloneUrl,
+  featureBranch,
+  baseBranch,
+  accessToken = null,
+}) {
+  if (!featureBranch || featureBranch === baseBranch || featureBranch === "main" || featureBranch === "master") {
+    throw new Error(`Safety guard: refusing to rollback protected branch "${featureBranch}".`);
+  }
+  await runGit(["revert", "--no-edit", "HEAD"], { cwd: workspaceDir });
+  const { stdout: rollbackCommitSha } = await runGit(["rev-parse", "--short", "HEAD"], { cwd: workspaceDir });
+  if (accessToken) {
+    const authUrl = buildAuthenticatedUrl(cloneUrl, accessToken);
+    await runGit(["push", "-u", authUrl, `HEAD:refs/heads/${featureBranch}`], { cwd: workspaceDir });
+  }
+  return { rolledBack: true, rollbackCommitSha };
+}

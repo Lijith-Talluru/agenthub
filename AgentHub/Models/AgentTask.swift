@@ -1,5 +1,54 @@
 import Foundation
 
+struct AgentQuestion: Identifiable, Hashable, Codable, Sendable {
+    let id: UUID
+    let taskID: UUID
+    let questionText: String
+    let contextSummary: String?
+    var status: String
+    var userReply: String?
+    let createdAt: Date
+    var answeredAt: Date?
+
+    var isPending: Bool {
+        status.lowercased() == "pending"
+    }
+}
+
+struct ProjectMemory: Identifiable, Hashable, Codable, Sendable {
+    let id: UUID
+    let repositoryID: UUID
+    var summary: String
+    var architectureNotes: String?
+    var preferences: [String]
+    var updatedAt: Date
+}
+
+struct RepoTreeEntry: Identifiable, Hashable, Codable, Sendable {
+    var id: String { path }
+    let path: String
+    let type: String
+    let sha: String?
+    let size: Int?
+
+    init(path: String, type: String, sha: String? = nil, size: Int? = nil) {
+        self.path = path
+        self.type = type
+        self.sha = sha
+        self.size = size
+    }
+
+    var isDirectory: Bool { type == "tree" || type == "dir" }
+    var name: String { path.split(separator: "/").last.map(String.init) ?? path }
+}
+
+struct RepoBranchInfo: Identifiable, Hashable, Codable, Sendable {
+    var id: String { name }
+    let name: String
+    let commitSHA: String
+    let isProtected: Bool
+}
+
 struct AgentTask: Identifiable, Hashable, Codable, Sendable {
     static let reviewPromptMessage = "Your latest version is ready! Review the preview. Would you like any changes?"
 
@@ -26,6 +75,68 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
     var pullRequestNumber: Int?
     var pullRequestURL: URL?
     var errorMessage: String?
+    var retryCount: Int
+    var lastCheckpointStage: String?
+    var rollbackCommitSHA: String?
+    var pendingQuestions: [AgentQuestion]
+
+    init(
+        id: UUID,
+        displayNumber: Int,
+        title: String,
+        repositoryID: UUID,
+        repositoryName: String,
+        baseBranch: String,
+        featureBranch: String,
+        providerKind: CodingProviderKind,
+        selectedModel: String,
+        status: TaskStatus,
+        progress: Double,
+        revisionCount: Int,
+        createdAt: Date,
+        updatedAt: Date,
+        messages: [ConversationMessage],
+        logs: [ExecutionLogEntry],
+        changedFiles: [CodeChangeFile],
+        testSummary: TestRunSummary?,
+        preview: PreviewDeployment?,
+        commitSHA: String?,
+        pullRequestNumber: Int?,
+        pullRequestURL: URL?,
+        errorMessage: String?,
+        retryCount: Int = 0,
+        lastCheckpointStage: String? = nil,
+        rollbackCommitSHA: String? = nil,
+        pendingQuestions: [AgentQuestion] = []
+    ) {
+        self.id = id
+        self.displayNumber = displayNumber
+        self.title = title
+        self.repositoryID = repositoryID
+        self.repositoryName = repositoryName
+        self.baseBranch = baseBranch
+        self.featureBranch = featureBranch
+        self.providerKind = providerKind
+        self.selectedModel = selectedModel
+        self.status = status
+        self.progress = progress
+        self.revisionCount = revisionCount
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.messages = messages
+        self.logs = logs
+        self.changedFiles = changedFiles
+        self.testSummary = testSummary
+        self.preview = preview
+        self.commitSHA = commitSHA
+        self.pullRequestNumber = pullRequestNumber
+        self.pullRequestURL = pullRequestURL
+        self.errorMessage = errorMessage
+        self.retryCount = retryCount
+        self.lastCheckpointStage = lastCheckpointStage
+        self.rollbackCommitSHA = rollbackCommitSHA
+        self.pendingQuestions = pendingQuestions
+    }
 
     var totalAdditions: Int {
         changedFiles.reduce(0) { $0 + $1.additions }

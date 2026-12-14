@@ -14,7 +14,7 @@ import { GeminiProvider } from "../src/providers/gemini-provider.mjs";
 import { AntigravitySDKProvider } from "../src/providers/antigravity-sdk-provider.mjs";
 import { FutureManagedAntigravityProvider } from "../src/providers/future-managed-provider.mjs";
 import { detectFrameworkAndCommands, loadProjectInstructions } from "../src/project-inspector.mjs";
-import { parseUnifiedDiff, pushFeatureBranch } from "../src/git-workspace.mjs";
+import { parseUnifiedDiff, pushFeatureBranch, rollbackFeatureBranch } from "../src/git-workspace.mjs";
 import { executeWorkerTask } from "../src/run-worker.mjs";
 import {
   collectPreviewSourceFiles,
@@ -743,6 +743,126 @@ test("executeWorkerTask enforces explicit-only fallback and retries verification
     assert.equal(res.fallbackFromProvider, "AntigravitySDKProvider");
     assert.equal(verifyAttempt, 2);
     assert.equal(callbacks.some((c) => Boolean(c.fallback_notice)), true);
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("executeWorkerTask handles rollback action and guards protected main branch", async () => {
+  await assert.rejects(
+    () => rollbackFeatureBranch({ workspaceDir: os.tmpdir(), cloneUrl: "https://github.com/o/r.git", featureBranch: "main", baseBranch: "main" }),
+    /Safety guard/,
+  );
+
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-rollback-"));
+  const callbacks = [];
+  try {
+    const fakeSupabase = {
+      async fetchTaskBundle(taskId) {
+        return {
+          task: {
+            id: taskId,
+            title: "Rollback check",
+            repository_name: "swaply-team/SwaplyOne",
+            base_branch: "main",
+            feature_branch: "agenthub/feat-rb",
+            provider_kind: "AntigravitySDKProvider",
+            selected_model: "antigravity-agent-sdk-v1",
+            revision_count: 1,
+          },
+          repository: { owner: "swaply-team", name: "SwaplyOne", clone_url: "https://github.com/swaply-team/SwaplyOne.git" },
+          installation: null,
+          messages: [{ sender: "user", author_label: "You", body: "Revert" }],
+          projectMemory: { summary: "Use Next.js App Router", conventions: "Strict TypeScript" },
+        };
+      },
+      async isCancellationRequested() { return false; },
+      async emitCallback(payload) { callbacks.push(payload); return { ok: true }; },
+    };
+
+    const res = await executeWorkerTask({
+      taskId: "t-rb",
+      action: "rollback",
+      workspaceRoot: sandbox,
+      supabaseClient: fakeSupabase,
+      workspaceOps: {
+        async prepareIsolatedWorkspace({ workspaceRoot: root, taskId }) {
+          const dir = path.join(root, taskId);
+          await fs.mkdir(dir, { recursive: true });
+          return { workspaceDir: dir, baseSha: "abc", mergeBaseSha: "abc", checkedOutExisting: true };
+        },
+        async rollbackFeatureBranch() {
+          return { rolledBack: true, rollbackCommitSha: "rev9999" };
+        },
+      },
+    });
+
+    assert.equal(res.status, "REVIEW_REQUIRED");
+    assert.equal(res.rollbackCommitSha, "rev9999");
+    assert.equal(callbacks.some((c) => c.rollback_commit_sha === "rev9999"), true);
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("executeWorkerTask injects projectMemory and handles agentQuestion pause", async () => {
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "agenthub-mem-q-"));
+  const callbacks = [];
+  let seenInstructions = "";
+  try {
+    const fakeSupabase = {
+      async fetchTaskBundle(taskId) {
+        return {
+          task: {
+            id: taskId,
+            display_number: 1099,
+            title: "Clarify pricing tier",
+            repository_name: "swaply-team/SwaplyOne",
+            base_branch: "main",
+            feature_branch: "agenthub/pricing",
+            provider_kind: "AntigravitySDKProvider",
+            selected_model: "antigravity-agent-sdk-v1",
+            revision_count: 1,
+          },
+          repository: { owner: "swaply-team", name: "SwaplyOne", clone_url: "https://github.com/swaply-team/SwaplyOne.git" },
+          installation: null,
+          messages: [{ sender: "user", author_label: "You", body: "Add pricing page" }],
+          projectMemory: { summary: "Sakura palette only", conventions: "Always test billing forms" },
+        };
+      },
+      async isCancellationRequested() { return false; },
+      async emitCallback(payload) { callbacks.push(payload); return { ok: true }; },
+    };
+
+    const res = await executeWorkerTask({
+      taskId: "t-q",
+      action: "start",
+      workspaceRoot: sandbox,
+      supabaseClient: fakeSupabase,
+      workspaceOps: {
+        async prepareIsolatedWorkspace({ workspaceRoot: root, taskId }) {
+          const dir = path.join(root, taskId);
+          await fs.mkdir(dir, { recursive: true });
+          await fs.writeFile(path.join(dir, "package.json"), JSON.stringify({ dependencies: { next: "15.0.0" } }), "utf8");
+          return { workspaceDir: dir, baseSha: "abc", mergeBaseSha: "abc", checkedOutExisting: false };
+        },
+      },
+      providerFactory: () => ({
+        async execute({ instructionsText }) {
+          seenInstructions = instructionsText;
+          return {
+            summary: "Need user confirmation",
+            edits: [],
+            agentQuestion: "Should the Pro tier bill monthly or yearly by default?",
+          };
+        },
+      }),
+    });
+
+    assert.match(seenInstructions, /Sakura palette only/);
+    assert.match(seenInstructions, /Always test billing forms/);
+    assert.equal(res.status, "WAITING_FOR_INPUT");
+    assert.equal(callbacks.some((c) => Boolean(c.agent_question?.question)), true);
   } finally {
     await fs.rm(sandbox, { recursive: true, force: true });
   }

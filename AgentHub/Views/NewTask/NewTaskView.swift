@@ -6,6 +6,7 @@ struct NewTaskView: View {
     @State private var viewModel: NewTaskViewModel
     @State private var createdTask: AgentTask?
     @State private var isAdvancedExpanded = false
+    @State private var speechService = SpeechPromptService()
     @FocusState private var isPromptFocused: Bool
 
     init(environment: AppEnvironment) {
@@ -95,21 +96,63 @@ struct NewTaskView: View {
 
     private var promptEditorCard: some View {
         SectionCard(padding: 12) {
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $viewModel.promptText)
-                    .focused($isPromptFocused)
-                    .font(.body)
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .frame(minHeight: 155)
-                    .scrollContentBackground(.hidden)
-
-                if viewModel.promptText.isEmpty {
-                    Text("Build a beautiful login page with Google authentication and modern UI.")
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $viewModel.promptText)
+                        .focused($isPromptFocused)
                         .font(.body)
-                        .foregroundStyle(AppTheme.textMuted)
-                        .padding(.top, 8)
-                        .padding(.leading, 5)
-                        .allowsHitTesting(false)
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .frame(minHeight: 155)
+                        .scrollContentBackground(.hidden)
+
+                    if viewModel.promptText.isEmpty {
+                        Text("Build a beautiful login page with Google authentication and modern UI.")
+                            .font(.body)
+                            .foregroundStyle(AppTheme.textMuted)
+                            .padding(.top, 8)
+                            .padding(.leading, 5)
+                            .allowsHitTesting(false)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        Task {
+                            let existingPrefix = viewModel.promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            await speechService.toggleRecording { transcript in
+                                viewModel.promptText = existingPrefix.isEmpty
+                                    ? transcript
+                                    : "\(existingPrefix) \(transcript)"
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: speechService.isRecording ? "stop.circle.fill" : "mic.fill")
+                            Text(speechService.isRecording ? "Stop Dictation" : "Voice Prompt")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(speechService.isRecording ? .white : AppTheme.textPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            speechService.isRecording ? AppTheme.mutedVermilion : AppTheme.subtleSurface,
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    if let speechError = speechService.errorMessage {
+                        Text(speechError)
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.danger)
+                            .lineLimit(1)
+                    } else if speechService.isRecording {
+                        Text("Listening… you can edit text anytime.")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.mutedVermilion)
+                    }
+
+                    Spacer()
                 }
             }
         }
