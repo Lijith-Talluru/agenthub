@@ -283,15 +283,23 @@ struct AccountConnectionsView: View {
                     }
                     Text(agAuthMode.helperNote)
                         .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .foregroundStyle(agAuthMode.isCloudSupported ? AppTheme.textSecondary : AppTheme.mutedVermilion)
                 }
-                Section("Server-Encrypted Credential") {
-                    SecureField("Paste API key or session JSON", text: $agSecret)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Text("Encrypted server-side with AES-256-GCM before storage. Never cached in iOS or logs.")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textMuted)
+                if agAuthMode.isCloudSupported {
+                    Section("Server-Encrypted Credential") {
+                        SecureField(agAuthMode == .geminiApiKey ? "Paste free AIza... key from AI Studio" : "Paste API key or ADC JSON", text: $agSecret)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Text("Encrypted server-side with AES-256-GCM before storage. Never cached in iOS or logs.")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textMuted)
+                    }
+                } else {
+                    Section("Why Cloud OAuth Transfer Is Unsupported") {
+                        Text("For zero-cost cloud execution while your laptop is OFF, select Google AI Studio Free Key ($0) with an AIza... key from aistudio.google.com/apikey. For personal Individual Free OAuth, run `agy remote-control start` on your own always-on machine instead.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
                 }
             }
             .navigationTitle("Connect Antigravity")
@@ -321,7 +329,7 @@ struct AccountConnectionsView: View {
                             }
                         }
                     }
-                    .disabled(agLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || agSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBusy)
+                    .disabled(!agAuthMode.isCloudSupported || agLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || agSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBusy)
                 }
             }
         }

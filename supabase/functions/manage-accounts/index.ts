@@ -31,18 +31,25 @@ async function verifyAntigravityCredential(
   }
 
   if (authMode === "gemini_api_key") {
+    if (trimmed.startsWith("AQ.")) {
+      return {
+        valid: false,
+        identity: maskCredential(trimmed),
+        error: "Keys starting with 'AQ.' are Vertex AI Express keys (requiring GCP billing). Use a free Google AI Studio key ('AIza...') for $0 remote SDK execution.",
+      };
+    }
     try {
       const resp = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(trimmed)}`,
       );
       if (resp.ok) {
-        return { valid: true, identity: `API Key (${maskCredential(trimmed)})` };
+        return { valid: true, identity: `AI Studio Key (${maskCredential(trimmed)})` };
       }
       const errText = await resp.text();
       return {
         valid: false,
         identity: maskCredential(trimmed),
-        error: `Google rejected the API key (${resp.status}): ${errText.slice(0, 180)}`,
+        error: `Google AI Studio rejected the key (${resp.status}): ${errText.slice(0, 180)}`,
       };
     } catch (err) {
       return { valid: false, identity: maskCredential(trimmed), error: String(err) };
@@ -53,28 +60,31 @@ async function verifyAntigravityCredential(
     if (!trimmed.startsWith("AQ.")) {
       return { valid: false, identity: "", error: "Vertex Express keys must start with 'AQ.'." };
     }
-    return { valid: true, identity: `Vertex Express (${maskCredential(trimmed)})` };
+    try {
+      const resp = await fetch(
+        `https://aiplatform.googleapis.com/v1/publishers/google/models?pageSize=1&key=${encodeURIComponent(trimmed)}`,
+      );
+      if (resp.ok) {
+        return { valid: true, identity: `Vertex Express (${maskCredential(trimmed)})` };
+      }
+      const errText = await resp.text();
+      return {
+        valid: false,
+        identity: maskCredential(trimmed),
+        error: `Vertex AI rejected the AQ. key (${resp.status}): ${errText.slice(0, 220)}`,
+      };
+    } catch (err) {
+      return { valid: false, identity: maskCredential(trimmed), error: String(err) };
+    }
   }
 
   if (authMode === "agy_cli_session") {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (!parsed || typeof parsed !== "object" || (!parsed.refresh_token && !parsed.access_token && !parsed.credentials)) {
-        return {
-          valid: false,
-          identity: "",
-          error: "Antigravity CLI session JSON must contain an OAuth refresh_token or access_token.",
-        };
-      }
-      const email = typeof parsed.email === "string" && parsed.email ? parsed.email : "Antigravity OAuth Session";
-      return { valid: true, identity: email };
-    } catch {
-      return {
-        valid: false,
-        identity: "",
-        error: "agy_cli_session requires valid JSON exported from `agy login --no-browser`.",
-      };
-    }
+    return {
+      valid: false,
+      identity: "",
+      error:
+        "Personal Google Account OAuth tokens from local Antigravity OS keyrings cannot be extracted or used in shared remote cloud workers, and Antigravity Remote Agents excludes the Free plan. Use a free Google AI Studio API key ($0, AIza...) with the official google-antigravity SDK, or run `agy remote-control start` on your own always-on host.",
+    };
   }
 
   if (authMode === "cloud_adc") {
