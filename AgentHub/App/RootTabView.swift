@@ -6,67 +6,38 @@ struct RootTabView: View {
     var body: some View {
         TabView(selection: $environment.selectedTab) {
             NavigationStack {
-                DashboardView(environment: environment)
+                HomeRemoteView(environment: environment)
             }
             .tabItem {
                 Label("Home", systemImage: "house.fill")
             }
-            .tag(RootTab.dashboard)
+            .tag(RootTab.home)
 
             NavigationStack {
-                TaskHistoryView(environment: environment)
+                PermissionsQueueView(environment: environment)
             }
             .tabItem {
-                Label("Tasks", systemImage: "checklist")
+                Label("Permissions", systemImage: "checkmark.shield.fill")
             }
-            .tag(RootTab.history)
+            .badge(environment.remoteControlStore.pendingPermissionsCount)
+            .tag(RootTab.permissions)
 
             NavigationStack {
-                AgentsView(
-                    viewModel: AgentsViewModel(
-                        registry: environment.providerRegistry,
-                        taskService: environment.taskService
-                    )
-                )
+                PromptsControlView(environment: environment)
             }
             .tabItem {
-                Label("Agents", systemImage: "cpu")
+                Label("Prompts", systemImage: "text.bubble.fill")
             }
-            .tag(RootTab.agents)
+            .tag(RootTab.prompts)
 
             NavigationStack {
-                ProjectsView(environment: environment)
+                UsageControlView(environment: environment)
             }
             .tabItem {
-                Label("Projects", systemImage: "folder")
+                Label("Usage", systemImage: "gauge.with.dots.needle.33percent")
             }
-            .tag(RootTab.projects)
-
-            NavigationStack {
-                SettingsView(viewModel: SettingsViewModel(environment: environment))
-            }
-            .tabItem {
-                Label("Settings", systemImage: "gearshape")
-            }
-            .tag(RootTab.settings)
+            .tag(RootTab.usage)
         }
-        .tint(environment.selectedTab == .dashboard ? AppTheme.homeTabCoral : AppTheme.inkButton)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            SakuraWorkspaceFooter(
-                workspaceName: environment.workspaceStore.activeProfile?.name,
-                antigravityIdentity: environment.workspaceStore.activeAntigravityAccount?.label,
-                githubLogin: environment.workspaceStore.activeGitHubConnection?.githubAccountLogin
-            ) {
-                environment.isPresentingProfileSwitcher = true
-            }
-        }
-        .sheet(isPresented: $environment.isPresentingNewTaskModal) {
-            NavigationStack {
-                NewTaskView(environment: environment)
-            }
-        }
-        .sheet(isPresented: $environment.isPresentingProfileSwitcher) {
-            ProfileSelectionView(environment: environment, allowDismiss: true)
-        }
+        .tint(environment.selectedTab == .home ? AppTheme.homeTabCoral : AppTheme.inkButton)
     }
 }

@@ -32,6 +32,8 @@ export async function executeWorkerTask({
   createPrFn = createGitHubPullRequest,
   verifyFn = runVerificationPipeline,
   previewFn = publishPreviewBuild,
+  permissionBroker = null,
+  taskControlRegistry = null,
   workspaceOps = {
     prepareIsolatedWorkspace,
     collectWorkingTreeChanges,
@@ -47,6 +49,7 @@ export async function executeWorkerTask({
   const secretRedactionList = [];
   let workspaceDir = null;
   let isolatedHome = null;
+  let persistWorkspace = false;
 
   const log = async (stage, severity, message, entryKind = "log", metadata = {}) => {
     await supabaseClient.emitCallback(
@@ -76,8 +79,12 @@ export async function executeWorkerTask({
   try {
     // 1. Receive task securely
     const bundle = await supabaseClient.fetchTaskBundle(taskId);
-    const { task, repository, installation, messages, projectMemory, antigravityCredentials, githubToken } = bundle;
+    const { task, repository, installation, messages, queuedPrompts, pendingPermissions, projectMemory, antigravityCredentials, githubToken } = bundle;
     if (antigravityCredentials?.secret) secretRedactionList.push(String(antigravityCredentials.secret));
+    persistWorkspace =
+      process.env.AGENTHUB_PERSIST_WORKSPACES === "true" ||
+      antigravityCredentials?.auth_mode === "agy_cli_session" ||
+      Boolean(task.acp_cwd);
     isolatedHome = path.join(workspaceRoot, ".auth-home", taskId);
 
     if (await abortIfCancelled()) return { status: "CANCELLED" };
@@ -118,7 +125,7 @@ export async function executeWorkerTask({
       secretRedactionList,
     );
 
-    const isRevisionOrPush = ["revise", "retry", "answer_question", "rollback", "push", "create_pr"].includes(action);
+    const isRevisionOrPush = ["revise", "retry", "recover", "answer_question", "rollback", "push", "create_pr"].includes(action);
     const prep = await workspaceOps.prepareIsolatedWorkspace({
       workspaceRoot,
       taskId,
@@ -126,6 +133,7 @@ export async function executeWorkerTask({
       baseBranch: task.base_branch,
       featureBranch: task.feature_branch,
       isRevision: isRevisionOrPush,
+      preserveExistingWorkspace: persistWorkspace,
       accessToken,
     });
     workspaceDir = prep.workspaceDir;
@@ -252,6 +260,39 @@ export async function executeWorkerTask({
       secretRedactionList,
     );
 
+    // Track any pre-existing queued prompt IDs if woken specifically to drain queue
+    const waitForPermissionDecision = async (permId) => {
+      const deadline = Date.now() + 1000 * 60 * 30;
+      while (Date.now() < deadline) {
+        if (permissionBroker?.consumeDecision) {
+          const fast = permissionBroker.consumeDecision(permId);
+          if (fast) return fast;
+        }
+        const polled = await supabaseClient.pollPermissionDecision?.(permId).catch(() => null);
+        if (polled && polled.status && polled.status !== "PENDING") {
+          return { decision: polled.status, decision_option_id: polled.decision_option_id };
+        }
+        if (await supabaseClient.isCancellationRequested(taskId).catch(() => false)) {
+          return { decision: "REJECTED", decision_option_id: "deny" };
+        }
+        if (permissionBroker?.waitNext) {
+          await permissionBroker.waitNext(permId, 1500);
+        } else {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+      return { decision: "REJECTED", decision_option_id: "deny" };
+    };
+
+    if (Array.isArray(pendingPermissions) && pendingPermissions.length > 0) {
+      await log("CODING", "STEP", `Recovering ${pendingPermissions.length} pending permission request(s) before resuming Antigravity.`, "log");
+      for (const pending of pendingPermissions) {
+        if (pending?.id) {
+          await waitForPermissionDecision(pending.id);
+        }
+      }
+    }
+
     const sessionDir = path.join(workspaceRoot, ".ag-sessions");
     let provider = providerFactory(activeProviderKind, {
       authMode: antigravityCredentials?.auth_mode ?? null,
@@ -271,6 +312,78 @@ export async function executeWorkerTask({
         antigravityAuth: antigravityCredentials,
         isolatedHome,
         secrets: secretRedactionList,
+        onControlRegister: (ctrl) => {
+          taskControlRegistry?.set(taskId, ctrl);
+        },
+        onSessionReady: async ({ sessionId, cwd, tier, availableModels, currentModelId }) => {
+          await supabaseClient.emitCallback(
+            {
+              task_id: taskId,
+              antigravity_session_id: sessionId,
+              acp_cwd: cwd,
+              antigravity_tier: tier?.name ?? null,
+              last_usage_snapshot: { tier, availableModels, currentModelId, capturedAt: new Date().toISOString() },
+            },
+            secretRedactionList,
+          ).catch(() => {});
+        },
+        onPermissionRequest: async (reqDetails) => {
+          const cbRes = await supabaseClient.emitCallback(
+            {
+              task_id: taskId,
+              status: "WAITING_PERMISSION",
+              permission_request: reqDetails,
+              logs: [
+                {
+                  stage: "CODING",
+                  severity: "WARN",
+                  entry_kind: "tool",
+                  message: `Permission requested (${reqDetails.tool_name}): ${reqDetails.command_line || reqDetails.action_title}`,
+                },
+              ],
+            },
+            secretRedactionList,
+          );
+          const permId = cbRes?.permission_request_id;
+          if (!permId) {
+            return { decision: "REJECTED", decision_option_id: "deny" };
+          }
+          return waitForPermissionDecision(permId);
+        },
+        onNextQueuedPrompt: async () => {
+          const fresh = await supabaseClient.fetchTaskBundle(taskId).catch(() => null);
+          const nextPrompt = fresh?.queuedPrompts?.[0] ?? null;
+          if (!nextPrompt) return null;
+          await supabaseClient.emitCallback(
+            {
+              task_id: taskId,
+              prompt_queue_update: {
+                id: nextPrompt.id,
+                status: "RUNNING",
+                started_at: new Date().toISOString(),
+              },
+            },
+            secretRedactionList,
+          ).catch(() => {});
+          return {
+            id: nextPrompt.id,
+            position: nextPrompt.position,
+            prompt_text: nextPrompt.prompt_text,
+            onCompleted: async () => {
+              await supabaseClient.emitCallback(
+                {
+                  task_id: taskId,
+                  prompt_queue_update: {
+                    id: nextPrompt.id,
+                    status: "COMPLETED",
+                    completed_at: new Date().toISOString(),
+                  },
+                },
+                secretRedactionList,
+              ).catch(() => {});
+            },
+          };
+        },
         onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
       });
     } catch (primaryError) {
@@ -476,6 +589,9 @@ export async function executeWorkerTask({
         plan_summary: providerResult.planSummary ?? null,
         agent_explanation: providerResult.agentExplanation ?? providerResult.summary ?? null,
         antigravity_session_id: providerResult.antigravitySessionId ?? null,
+        acp_cwd: providerResult.acpCwd ?? workspaceDir ?? null,
+        antigravity_tier: providerResult.antigravityTier ?? null,
+        last_usage_snapshot: providerResult.lastUsageSnapshot ?? null,
         changed_files: changedFiles,
         preview,
         cloud_workspace_update: {
@@ -515,7 +631,8 @@ export async function executeWorkerTask({
     ).catch(() => {});
     throw error;
   } finally {
-    if (workspaceDir) {
+    taskControlRegistry?.delete(taskId);
+    if (workspaceDir && !persistWorkspace) {
       await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
     }
     if (isolatedHome) {

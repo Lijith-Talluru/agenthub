@@ -11,7 +11,7 @@ function escapeHtml(text) {
 }
 
 function renderHtml({ daemon, profiles }) {
-  const defaultRoot = path.join(os.homedir(), "Documents", "AgentHubProjects");
+  const defaultRoot = path.join(os.homedir(), "Documents", "SparkFlowProjects");
   const pendingRows = daemon.pendingCloneRequests
     .map(
       (req) => `

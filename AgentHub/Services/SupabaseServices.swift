@@ -73,6 +73,9 @@ struct SupabaseTaskRow: Codable, Sendable {
     let agentExplanation: String?
     let antigravitySessionID: String?
     let authorizePush: Bool?
+    let isPaused: Bool?
+    let antigravityTier: String?
+    let lastUsageSnapshot: AntigravityUsageTelemetry?
     let createdAt: Date
     let updatedAt: Date
 
@@ -101,6 +104,9 @@ struct SupabaseTaskRow: Codable, Sendable {
         case agentExplanation = "agent_explanation"
         case antigravitySessionID = "antigravity_session_id"
         case authorizePush = "authorize_push"
+        case isPaused = "is_paused"
+        case antigravityTier = "antigravity_tier"
+        case lastUsageSnapshot = "last_usage_snapshot"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -148,7 +154,10 @@ struct SupabaseTaskRow: Codable, Sendable {
             planSummary: planSummary,
             agentExplanation: agentExplanation,
             antigravitySessionID: antigravitySessionID,
-            authorizePush: authorizePush ?? false
+            authorizePush: authorizePush ?? false,
+            isPaused: isPaused ?? false,
+            antigravityTier: antigravityTier,
+            lastUsageSnapshot: lastUsageSnapshot
         )
     }
 }

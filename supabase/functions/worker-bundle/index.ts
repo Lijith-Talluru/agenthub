@@ -16,19 +16,29 @@ Deno.serve(async (req: Request) => {
     return errorResponse("Invalid worker signature", 401);
   }
 
-  let body: { task_id?: string };
+  let body: { task_id?: string; permission_request_id?: string };
   try {
     body = JSON.parse(rawBody);
   } catch {
     return errorResponse("Invalid JSON", 400);
   }
 
-  if (!body.task_id) return errorResponse("task_id is required", 400);
-
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "",
   );
+
+  if (body.permission_request_id) {
+    const { data: permission, error: pErr } = await supabase
+      .from("permission_requests")
+      .select("*")
+      .eq("id", body.permission_request_id)
+      .maybeSingle();
+    if (pErr) return errorResponse(pErr.message, 400);
+    return jsonResponse({ permission });
+  }
+
+  if (!body.task_id) return errorResponse("task_id is required", 400);
 
   const { data: task, error: taskErr } = await supabase
     .from("tasks")
@@ -141,11 +151,28 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  const { data: queuedPrompts } = await supabase
+    .from("prompt_queue")
+    .select("*")
+    .eq("task_id", task.id)
+    .eq("status", "QUEUED")
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  const { data: pendingPermissions } = await supabase
+    .from("permission_requests")
+    .select("*")
+    .eq("task_id", task.id)
+    .eq("status", "PENDING")
+    .order("created_at", { ascending: true });
+
   return jsonResponse({
     task,
     repository,
     installation,
     messages: messages ?? [],
+    queuedPrompts: queuedPrompts ?? [],
+    pendingPermissions: pendingPermissions ?? [],
     projectMemory,
     antigravityCredentials,
     githubToken,

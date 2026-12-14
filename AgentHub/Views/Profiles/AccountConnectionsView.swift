@@ -277,35 +277,21 @@ struct AccountConnectionsView: View {
                 Section("Account Label") {
                     TextField("e.g. Personal AI Studio or Work Vertex", text: $agLabel)
                 }
-                Section("Authentication Mode") {
-                    Picker("Mode", selection: $agAuthMode) {
-                        ForEach(AntigravityAuthMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    Text(agAuthMode.helperNote)
+                Section("Authentication Method") {
+                    Text(AntigravityAuthMode.agyCliSession.displayName)
+                        .font(.subheadline.weight(.semibold))
+                    Text(AntigravityAuthMode.agyCliSession.helperNote)
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
-                if agAuthMode.requiresSecretInput {
-                    Section("Server-Encrypted Credential") {
-                        SecureField(agAuthMode == .geminiApiKey ? "Paste AIza... key from AI Studio" : "Paste API key or ADC JSON", text: $agSecret)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Text("Encrypted server-side with AES-256-GCM before storage. Never cached in iOS or logs.")
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.textMuted)
-                    }
-                } else {
-                    Section("Persistent Worker Host (`agy login`)") {
-                        TextField("Google Account email (optional, e.g. you@gmail.com)", text: $agIdentityEmail)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.emailAddress)
-                        Text("Sign in natively on your persistent cloud VM or always-on host via `agy login --no-browser`. SparkFlow never extracts or uploads OAuth tokens from your OS keyring.")
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.textMuted)
-                    }
+                Section("Persistent Worker Host (`agy login`)") {
+                    TextField("Google Account email (optional, e.g. you@gmail.com)", text: $agIdentityEmail)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                    Text("Sign in natively on your persistent cloud VM or always-on host via `agy login --no-browser`. SparkFlow never extracts or uploads OAuth tokens from your OS keyring.")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textMuted)
                 }
             }
             .navigationTitle("Connect Antigravity")

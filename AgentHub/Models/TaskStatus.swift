@@ -6,6 +6,8 @@ enum TaskStatus: String, CaseIterable, Codable, Identifiable, Sendable {
     case starting = "STARTING"
     case cloning = "CLONING"
     case coding = "CODING"
+    case waitingPermission = "WAITING_PERMISSION"
+    case paused = "PAUSED"
     case testing = "TESTING"
     case buildingPreview = "BUILDING_PREVIEW"
     case reviewRequired = "REVIEW_REQUIRED"
@@ -25,6 +27,8 @@ enum TaskStatus: String, CaseIterable, Codable, Identifiable, Sendable {
         case .starting: return "Starting Worker"
         case .cloning: return "Cloning Repo"
         case .coding: return "Coding"
+        case .waitingPermission: return "Permission Needed"
+        case .paused: return "Paused"
         case .testing: return "Running Tests"
         case .buildingPreview: return "Building Preview"
         case .reviewRequired: return "Review Required"
@@ -44,6 +48,8 @@ enum TaskStatus: String, CaseIterable, Codable, Identifiable, Sendable {
         case .starting: return "bolt.horizontal.circle"
         case .cloning: return "arrow.down.doc"
         case .coding: return "chevron.left.forwardslash.chevron.right"
+        case .waitingPermission: return "hand.raised.fill"
+        case .paused: return "pause.circle.fill"
         case .testing: return "checkmark.shield"
         case .buildingPreview: return "hammer"
         case .reviewRequired: return "eye.circle.fill"
@@ -60,9 +66,9 @@ enum TaskStatus: String, CaseIterable, Codable, Identifiable, Sendable {
     /// True while a cloud worker would be actively executing steps without waiting for user input.
     var isActiveExecution: Bool {
         switch self {
-        case .queued, .starting, .cloning, .coding, .testing, .buildingPreview, .revisionRequested, .pushing:
+        case .queued, .starting, .cloning, .coding, .waitingPermission, .testing, .buildingPreview, .revisionRequested, .pushing:
             return true
-        case .reviewRequired, .approved, .prCreated, .completed, .failed, .cancelled:
+        case .paused, .reviewRequired, .approved, .prCreated, .completed, .failed, .cancelled:
             return false
         }
     }
@@ -78,7 +84,7 @@ enum TaskStatus: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var canCancel: Bool {
         switch self {
-        case .queued, .starting, .cloning, .coding, .testing, .buildingPreview, .reviewRequired, .revisionRequested:
+        case .queued, .starting, .cloning, .coding, .waitingPermission, .paused, .testing, .buildingPreview, .reviewRequired, .revisionRequested:
             return true
         case .approved, .pushing, .prCreated, .completed, .failed, .cancelled:
             return false
@@ -103,7 +109,7 @@ enum TaskStatus: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 
     var stepperIndex: Int {
-        if self == .revisionRequested {
+        if self == .revisionRequested || self == .waitingPermission || self == .paused {
             return Self.primaryStepperStages.firstIndex(of: .coding) ?? 3
         }
         return Self.primaryStepperStages.firstIndex(of: self) ?? 0

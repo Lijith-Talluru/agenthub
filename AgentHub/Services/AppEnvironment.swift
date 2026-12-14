@@ -1,12 +1,11 @@
 import Foundation
 import Observation
 
-enum RootTab: Hashable {
-    case dashboard
-    case history
-    case agents
-    case projects
-    case settings
+enum RootTab: CaseIterable, Hashable {
+    case home
+    case permissions
+    case prompts
+    case usage
 }
 
 /// Unified observable task coordinator that delegates to `MockTaskService` in Phase 1 simulation
@@ -254,6 +253,7 @@ final class AppEnvironment {
     let supabaseClient: SupabaseHTTPClient
     let realtimeSubscriber: SupabaseRealtimeSubscriber
     let workspaceStore: WorkspaceStore
+    let remoteControlStore: RemoteControlStore
     let mockTaskService: MockTaskService
     let mockRepositoryService: MockRepositoryService
     let taskService: TaskStore
@@ -276,8 +276,9 @@ final class AppEnvironment {
         }
     }
 
-    var selectedTab: RootTab = .dashboard
+    var selectedTab: RootTab = .home
     var selectedTaskIDForNavigation: UUID?
+    var repositories: [RepositoryProject] = []
     var preselectedRepositoryForNewTask: RepositoryProject?
     var isPresentingNewTaskModal: Bool = false
     var isPresentingProfileSwitcher: Bool = false
@@ -320,6 +321,8 @@ final class AppEnvironment {
         var liveCheck: () -> Bool = { false }
         let wsStore = WorkspaceStore(client: resolvedSupabaseClient, isLiveProvider: { liveCheck() })
         self.workspaceStore = wsStore
+        let rcStore = RemoteControlStore(client: resolvedSupabaseClient, isLiveProvider: { liveCheck() })
+        self.remoteControlStore = rcStore
 
         let activeProfileLookup: () -> UUID? = { [weak wsStore] in
             wsStore?.activeProfile?.id
@@ -372,11 +375,15 @@ final class AppEnvironment {
 
     func reloadActiveWorkspaceData() async {
         guard isLiveSupabaseActive, let profileID = workspaceStore.activeProfile?.id else { return }
-        async let reposFetch = try? repositoryService.fetchRepositories()
-        async let tasksFetch = try? taskService.fetchTasks()
+        async let reposFetch: [RepositoryProject]? = try? repositoryService.fetchRepositories()
+        async let tasksFetch: [AgentTask]? = try? taskService.fetchTasks()
+        async let remoteRefresh: Void = remoteControlStore.refresh(profileID: profileID)
         async let usageRefresh: Void = aiUsageStore.refreshFromSupabase(client: supabaseClient, profileID: profileID)
         async let notifRefresh: Void = notificationStore.refreshFromSupabase(client: supabaseClient, profileID: profileID)
-        _ = await (reposFetch, tasksFetch, usageRefresh, notifRefresh)
+        let (fetchedRepos, _, _, _, _) = await (reposFetch, tasksFetch, remoteRefresh, usageRefresh, notifRefresh)
+        if let fetchedRepos {
+            repositories = fetchedRepos
+        }
     }
 
     func connectRealtime() async {
@@ -387,18 +394,23 @@ final class AppEnvironment {
         await realtimeSubscriber.connect(client: supabaseClient) { [weak self] table in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let profileID = self.workspaceStore.activeProfile?.id
                 switch table {
+                case "permission_requests", "prompt_queue":
+                    await self.remoteControlStore.refresh(profileID: profileID)
                 case "notifications":
                     await self.notificationStore.refreshFromSupabase(
                         client: self.supabaseClient,
-                        profileID: self.workspaceStore.activeProfile?.id
+                        profileID: profileID
                     )
-                case "antigravity_accounts":
+                case "antigravity_accounts", "cloud_workers":
                     await self.workspaceStore.loadAccountsForActiveProfile()
                 case "cloud_workspaces", "local_clone_requests", "companion_sync_events":
                     await self.workspaceStore.loadCompanionStateForActiveProfile()
                 default:
                     _ = try? await self.taskService.fetchTasks()
+                    await self.remoteControlStore.refresh(profileID: profileID)
+                    await self.aiUsageStore.refreshFromSupabase(client: self.supabaseClient, profileID: profileID)
                     if let navID = self.selectedTaskIDForNavigation {
                         _ = try? await self.taskService.fetchTask(id: navID)
                     }
@@ -411,19 +423,36 @@ final class AppEnvironment {
         realtimeSubscriber.disconnect()
         await supabaseClient.signOut()
         workspaceStore.clearActiveWorkspaceState()
+        remoteControlStore.clearLocalState()
         taskService.clearLocalCache()
+        repositories = []
         notificationStore.clearEvents()
         aiUsageStore.resetToUnavailable()
         selectedTaskIDForNavigation = nil
-        selectedTab = .dashboard
+        selectedTab = .home
     }
 
     private static func loadSavedSettings() -> BackendReadinessSettings {
-        guard let data = UserDefaults.standard.data(forKey: settingsDefaultsKey),
-              let decoded = try? JSONDecoder().decode(BackendReadinessSettings.self, from: data) else {
-            return .default
+        if let data = UserDefaults.standard.data(forKey: settingsDefaultsKey),
+           var decoded = try? JSONDecoder().decode(BackendReadinessSettings.self, from: data) {
+            if !decoded.isSupabaseConfigured {
+                applyBundleConfigIfPresent(to: &decoded)
+            }
+            return decoded
         }
-        return decoded
+        var fresh = BackendReadinessSettings.default
+        applyBundleConfigIfPresent(to: &fresh)
+        return fresh
+    }
+
+    private static func applyBundleConfigIfPresent(to settings: inout BackendReadinessSettings) {
+        if let rawURL = Bundle.main.object(forInfoDictionaryKey: "SUPABASE_URL") as? String,
+           !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let rawKey = Bundle.main.object(forInfoDictionaryKey: "SUPABASE_PUBLISHABLE_KEY") as? String,
+           !rawKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            settings.supabaseProjectURL = rawURL
+            settings.supabaseAnonKeyPlaceholder = rawKey
+        }
     }
 
     private static func saveSettings(_ settings: BackendReadinessSettings) {
@@ -449,20 +478,22 @@ final class AppEnvironment {
 
     func openTask(_ taskID: UUID) {
         selectedTaskIDForNavigation = taskID
-        selectedTab = .history
+        selectedTab = .home
     }
 
     func handleDeepLink(_ url: URL) {
         guard let link = AgentHubDeepLink.parse(url: url) else { return }
         switch link {
         case .home:
-            selectedTab = .dashboard
-        case .task(let id), .approval(let id):
+            selectedTab = .home
+        case .task(let id):
             openTask(id)
-        case .settings:
-            selectedTab = .settings
+        case .approval, .pendingApprovals:
+            selectedTab = .permissions
+        case .aiUsage, .providerManagement, .budgetSettings, .settings:
+            selectedTab = .usage
         default:
-            selectedTab = .dashboard
+            selectedTab = .home
             activeDeepLink = link
         }
     }

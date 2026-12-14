@@ -13,7 +13,7 @@ struct CreateNewProjectView: View {
     @State private var initialPrompt: String = ""
     @State private var selectedGitHubConnectionID: UUID?
     @State private var selectedAntigravityAccountID: UUID?
-    @State private var executionTarget: WorkerExecutionTarget = .githubActions
+    @State private var executionTarget: WorkerExecutionTarget = .containerWorker
     @State private var authorizePush: Bool = false
     @State private var queueLocalClone: Bool = true
     @State private var isSubmitting = false

@@ -5,7 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     AGENTHUB_WORKSPACE_ROOT=/tmp/agenthub-workspaces \
     AGENTHUB_PYTHON_BIN=python3 \
     AGY_CLI_DISABLE_AUTO_UPDATE=true \
-    ANTIGRAVITY_RUNNER=agy_cli \
+    ANTIGRAVITY_RUNNER=acp \
     PORT=8080
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

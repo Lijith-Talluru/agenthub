@@ -61,16 +61,16 @@ extension TaskStatus {
         switch self {
         case .queued, .starting, .cloning, .coding, .testing, .buildingPreview, .pushing:
             return AppTheme.accent
-        case .reviewRequired:
+        case .waitingPermission, .reviewRequired:
             return AppTheme.warning
+        case .paused, .cancelled:
+            return AppTheme.textSecondary
         case .revisionRequested:
             return AppTheme.purple
         case .approved, .prCreated, .completed:
             return AppTheme.success
         case .failed:
             return AppTheme.danger
-        case .cancelled:
-            return AppTheme.textSecondary
         }
     }
 
@@ -78,16 +78,16 @@ extension TaskStatus {
         switch self {
         case .queued, .starting, .cloning, .coding, .testing, .buildingPreview, .pushing:
             return AppTheme.accentSoft
-        case .reviewRequired:
+        case .waitingPermission, .reviewRequired:
             return AppTheme.warningSoft
+        case .paused, .cancelled:
+            return AppTheme.subtleSurface
         case .revisionRequested:
             return AppTheme.purpleSoft
         case .approved, .prCreated, .completed:
             return AppTheme.successSoft
         case .failed:
             return AppTheme.dangerSoft
-        case .cancelled:
-            return AppTheme.subtleSurface
         }
     }
 }

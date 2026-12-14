@@ -12,6 +12,7 @@ import {
 import { createCodingProvider } from "../src/providers/index.mjs";
 import { GeminiProvider } from "../src/providers/gemini-provider.mjs";
 import { AntigravitySDKProvider } from "../src/providers/antigravity-sdk-provider.mjs";
+import { AntigravityACPProvider } from "../src/providers/antigravity-acp-provider.mjs";
 import {
   AntigravityCLIProvider,
   buildSanitizedAgyEnv,
@@ -1186,10 +1187,13 @@ test("AntigravityCLIProvider routes agy_cli_session, strips API billing env keys
   const { PassThrough } = await import("node:stream");
 
   // 1. Factory routing
-  const routed = createCodingProvider("AntigravitySDKProvider", { authMode: "agy_cli_session" });
+  const routed = createCodingProvider("AntigravitySDKProvider", { authMode: "agy_cli_session", runner: "agy_cli" });
   assert.equal(routed instanceof AntigravityCLIProvider, true);
   assert.equal(routed.kind, "AntigravitySDKProvider");
   assert.equal(routed.isManagedRemoteAgentsAPI, false);
+
+  const routedAcp = createCodingProvider("AntigravitySDKProvider", { authMode: "agy_cli_session" });
+  assert.equal(routedAcp instanceof AntigravityACPProvider, true);
 
   // 2. Strict environment sanitization (zero Vertex/Gemini billing keys leaked)
   const sanitized = buildSanitizedAgyEnv({
@@ -1333,4 +1337,190 @@ test("AntigravityCLIProvider routes agy_cli_session, strips API billing env keys
     () => failingCli.execute({ workspaceDir: os.tmpdir(), messages: [{ sender: "user", body: "hi" }] }),
     (err) => err.isAuthError === true && /authentication required/i.test(err.message),
   );
+});
+
+test("AntigravityACPProvider blocks on session/request_permission for ACCEPT/REJECT, drains prompt_queue, and worker-server recovers tasks", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+
+  const rpcResponsesSent = [];
+  const methodsSeen = [];
+  const fakeAcpSpawn = (bin, args, opts) => {
+    assert.deepEqual(args, ["acp"]);
+    assert.equal(opts.env.GEMINI_API_KEY, undefined);
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.kill = () => {
+      child.stdout.end();
+      child.stderr.end();
+      child.emit("close", 0);
+    };
+
+    let inBuf = "";
+    let turnIndex = 0;
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", (chunk) => {
+      inBuf += chunk;
+      const lines = inBuf.split(/\r?\n/);
+      inBuf = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        if (msg.method) methodsSeen.push(msg.method);
+        if (msg.method === "initialize") {
+          child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } }) + "\n");
+        } else if (msg.method === "session/load") {
+          child.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                sessionId: msg.params.sessionId,
+                models: { currentModelId: "gemini-4-hydrogen-high", availableModels: [{ modelId: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" }] },
+                _meta: { antigravity: { tier: { name: "Google AI Pro · Trial", id: "g1-pro-tier" } } },
+              },
+            }) + "\n",
+          );
+        } else if (msg.method === "session/set_mode") {
+          child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\n");
+        } else if (msg.method === "session/prompt") {
+          turnIndex += 1;
+          const promptId = msg.id;
+          // Emit permission request on Turn 1 (command) and wait for client response before completing Turn 1
+          const permRpcId = `perm-${turnIndex}`;
+          child._pendingPromptId = promptId;
+          child.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: permRpcId,
+              method: "session/request_permission",
+              params: {
+                sessionId: msg.params.sessionId,
+                toolCall: {
+                  toolCallId: `call-${turnIndex}`,
+                  name: "run_command",
+                  title: turnIndex === 1 ? "npm test" : "rm -rf dist",
+                  rawInput: { CommandLine: turnIndex === 1 ? "npm test" : "rm -rf dist", TargetFile: "package.json" },
+                },
+                options: [
+                  { optionId: "allow", name: "Allow", kind: "allow_once" },
+                  { optionId: "deny", name: "Deny", kind: "reject_once" },
+                ],
+              },
+            }) + "\n",
+          );
+        } else if (msg.id && String(msg.id).startsWith("perm-")) {
+          rpcResponsesSent.push(msg);
+          child.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              method: "session/update",
+              params: { sessionId: "acp-sess-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Turn ${turnIndex} done. ` } } },
+            }) + "\n",
+          );
+          child.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: child._pendingPromptId,
+              result: { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 25, totalTokens: 125 * turnIndex } },
+            }) + "\n",
+          );
+        }
+      }
+    });
+    return child;
+  };
+
+  const acp = new AntigravityACPProvider({
+    binaryPath: "agy",
+    checkStatusBeforeRun: false,
+    queryUsageAfterRun: false,
+    spawnImpl: fakeAcpSpawn,
+  });
+
+  const permissionsSeen = [];
+  let queueCount = 0;
+  let queuedMarkedComplete = false;
+  const acpRes = await acp.execute({
+    workspaceDir: os.tmpdir(),
+    existingSessionId: "acp-sess-1",
+    messages: [{ sender: "user", body: "Run tests" }],
+    onPermissionRequest: async (details) => {
+      permissionsSeen.push(details);
+      return permissionsSeen.length === 1
+        ? { decision: "ACCEPTED", decision_option_id: "allow" }
+        : { decision: "REJECTED", decision_option_id: "deny" };
+    },
+    onNextQueuedPrompt: async () => {
+      queueCount += 1;
+      if (queueCount === 1) {
+        return {
+          id: "pq-1",
+          position: 1,
+          prompt_text: "Try destructive command",
+          onCompleted: async () => {
+            queuedMarkedComplete = true;
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  assert.equal(methodsSeen.includes("session/load"), true);
+  assert.equal(permissionsSeen.length, 2);
+  assert.equal(permissionsSeen[0].risk_level, "medium");
+  assert.equal(permissionsSeen[1].risk_level, "high");
+  assert.equal(rpcResponsesSent[0].result.outcome.optionId, "allow");
+  assert.equal(rpcResponsesSent[1].result.outcome.optionId, "deny");
+  assert.equal(queuedMarkedComplete, true);
+  assert.equal(acpRes.antigravityTier, "Google AI Pro · Trial");
+  assert.equal(acpRes.usageRecord.requests_count, 2);
+  assert.equal(acpRes.usageRecord.estimated_cost_usd, 0);
+
+  // Verify worker-server /permission-decision and recoverInterruptedTasks
+  const recoveredCalls = [];
+  const { server, permissionBroker, recoverInterruptedTasks } = createWorkerServer({
+    workerName: "acp-recovery-worker",
+    callbackSecret: "secret-1234567890123456",
+    executeFn: async ({ taskId, action }) => {
+      recoveredCalls.push({ taskId, action });
+    },
+    supabaseClient: {
+      supabaseUrl: "https://example.supabase.co",
+      async emitCallback() { return { ok: true }; },
+      async fetchInterruptedTasks() { return [{ id: "task-recover-1", status: "WAITING_PERMISSION" }]; },
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const addr = server.address();
+    const decisionBody = JSON.stringify({
+      permission_request_id: "perm-uuid-99",
+      decision: "ACCEPTED",
+      decision_option_id: "allow",
+    });
+    const waitPromise = permissionBroker.waitNext("perm-uuid-99", 2000);
+    const resp = await fetch(`http://127.0.0.1:${addr.port}/permission-decision`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-AgentHub-Signature": signCallbackPayload("secret-1234567890123456", decisionBody),
+      },
+      body: decisionBody,
+    });
+    assert.equal(resp.status, 200);
+    const delivered = await waitPromise;
+    assert.equal(delivered?.decision, "ACCEPTED");
+
+    const recovered = await recoverInterruptedTasks();
+    assert.deepEqual(recovered, ["task-recover-1"]);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(recoveredCalls[0]?.action, "recover");
+  } finally {
+    server.close();
+  }
 });

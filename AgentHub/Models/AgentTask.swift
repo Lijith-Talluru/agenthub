@@ -49,6 +49,35 @@ struct RepoBranchInfo: Identifiable, Hashable, Codable, Sendable {
     let isProtected: Bool
 }
 
+struct AntigravityQuotaWindow: Codable, Hashable, Sendable, Identifiable {
+    var id: String { "\(scope)-\(window)" }
+    let scope: String
+    let window: String
+    let remaining: String
+    let resetAt: String?
+}
+
+struct AntigravityTurnUsage: Codable, Hashable, Sendable {
+    let inputTokens: Int?
+    let outputTokens: Int?
+    let cachedReadTokens: Int?
+    let thoughtTokens: Int?
+    let totalTokens: Int?
+}
+
+struct AntigravityTierMetadata: Codable, Hashable, Sendable {
+    let id: String?
+    let name: String?
+}
+
+struct AntigravityUsageTelemetry: Codable, Hashable, Sendable {
+    let tier: AntigravityTierMetadata?
+    let model: String?
+    let turnUsage: AntigravityTurnUsage?
+    let quotaSnapshots: [AntigravityQuotaWindow]?
+    let capturedAt: String?
+}
+
 struct AgentTask: Identifiable, Hashable, Codable, Sendable {
     static let reviewPromptMessage = "Your latest version is ready! Review the preview. Would you like any changes?"
 
@@ -87,6 +116,9 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
     var agentExplanation: String?
     var antigravitySessionID: String?
     var authorizePush: Bool
+    var isPaused: Bool
+    var antigravityTier: String?
+    var lastUsageSnapshot: AntigravityUsageTelemetry?
 
     init(
         id: UUID,
@@ -123,7 +155,10 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         planSummary: String? = nil,
         agentExplanation: String? = nil,
         antigravitySessionID: String? = nil,
-        authorizePush: Bool = false
+        authorizePush: Bool = false,
+        isPaused: Bool = false,
+        antigravityTier: String? = nil,
+        lastUsageSnapshot: AntigravityUsageTelemetry? = nil
     ) {
         self.id = id
         self.displayNumber = displayNumber
@@ -160,6 +195,9 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         self.agentExplanation = agentExplanation
         self.antigravitySessionID = antigravitySessionID
         self.authorizePush = authorizePush
+        self.isPaused = isPaused
+        self.antigravityTier = antigravityTier
+        self.lastUsageSnapshot = lastUsageSnapshot
     }
 
     var totalAdditions: Int {

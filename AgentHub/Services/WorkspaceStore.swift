@@ -70,7 +70,7 @@ final class WorkspaceStore {
             )
             profiles = fetched
 
-            // Auto-restore only if verified in backend response
+            // Auto-select persisted or first verified workspace; silently provision one if user has none.
             if let currentID = activeProfile?.id,
                let refreshed = fetched.first(where: { $0.id == currentID }) {
                 activeProfile = refreshed
@@ -78,6 +78,11 @@ final class WorkspaceStore {
                       let rememberedID = persistedLastProfileID(),
                       let verified = fetched.first(where: { $0.id == rememberedID }) {
                 await selectProfile(verified)
+            } else if activeProfile == nil, let first = fetched.first {
+                await selectProfile(first)
+            } else if activeProfile == nil, fetched.isEmpty {
+                let primary = try await createProfile(name: "SparkFlow Cloud", kind: .personal, avatarKey: "mascot-sakura")
+                await selectProfile(primary)
             }
         } catch {
             errorMessage = error.localizedDescription

@@ -97,6 +97,39 @@ export class SupabaseWorkerClient {
     };
   }
 
+  async pollPermissionDecision(permissionRequestId) {
+    if (this.callbackSecret) {
+      const rawBody = JSON.stringify({ permission_request_id: permissionRequestId });
+      const signature = signCallbackPayload(this.callbackSecret, rawBody);
+      const resp = await this.fetchImpl(`${this.supabaseUrl}/functions/v1/worker-bundle`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-AgentHub-Signature": signature,
+        },
+        body: rawBody,
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        return data.permission ?? null;
+      }
+    }
+    if (this.serviceRoleKey) {
+      const rows = await this.restGet(
+        `permission_requests?id=eq.${encodeURIComponent(permissionRequestId)}&select=*`,
+      );
+      return rows[0] ?? null;
+    }
+    return null;
+  }
+
+  async fetchInterruptedTasks() {
+    if (!this.serviceRoleKey) return [];
+    return this.restGet(
+      "tasks?status=in.(STARTING,CLONING,CODING,WAITING_PERMISSION,TESTING,BUILDING_PREVIEW)&cancel_requested=eq.false&is_paused=eq.false&order=updated_at.desc&limit=10&select=id,status,antigravity_session_id,acp_cwd,updated_at",
+    ).catch(() => []);
+  }
+
   async isCancellationRequested(taskId) {
     if (!this.serviceRoleKey && this.callbackSecret) {
       try {

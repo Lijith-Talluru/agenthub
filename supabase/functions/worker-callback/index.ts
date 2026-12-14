@@ -84,6 +84,10 @@ Deno.serve(async (req: Request) => {
   if (payload.plan_summary !== undefined) updates.plan_summary = payload.plan_summary;
   if (payload.agent_explanation !== undefined) updates.agent_explanation = payload.agent_explanation;
   if (payload.antigravity_session_id) updates.antigravity_session_id = payload.antigravity_session_id;
+  if (payload.acp_cwd) updates.acp_cwd = payload.acp_cwd;
+  if (payload.antigravity_tier) updates.antigravity_tier = payload.antigravity_tier;
+  if (payload.last_usage_snapshot !== undefined) updates.last_usage_snapshot = payload.last_usage_snapshot;
+  if (typeof payload.is_paused === "boolean") updates.is_paused = payload.is_paused;
   if (payload.error_message !== undefined) updates.error_message = payload.error_message;
 
   if (Object.keys(updates).length > 0) {
@@ -342,5 +346,61 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  return jsonResponse({ ok: true, task_id: taskId });
+  let createdPermissionId: string | null = null;
+  if (payload.permission_request && typeof payload.permission_request === "object") {
+    const pr = payload.permission_request as Record<string, unknown>;
+    const { data: insertedPerm, error: permInsErr } = await supabase
+      .from("permission_requests")
+      .insert({
+        user_id: task.user_id,
+        workspace_profile_id: task.workspace_profile_id ?? null,
+        task_id: taskId,
+        tool_call_id: String(pr.tool_call_id ?? ""),
+        rpc_request_id: String(pr.rpc_request_id ?? ""),
+        tool_name: String(pr.tool_name ?? "tool"),
+        action_title: String(pr.action_title ?? "Approve action"),
+        command_line: pr.command_line ? String(pr.command_line) : null,
+        arguments: typeof pr.arguments === "object" && pr.arguments ? pr.arguments : {},
+        affected_files: Array.isArray(pr.affected_files) ? pr.affected_files.map(String) : [],
+        risk_level: String(pr.risk_level ?? "medium"),
+        options: Array.isArray(pr.options) ? pr.options : [],
+        status: "PENDING",
+      })
+      .select("id")
+      .single();
+    if (permInsErr) return errorResponse(permInsErr.message, 400);
+    createdPermissionId = String(insertedPerm.id);
+
+    await supabase
+      .from("tasks")
+      .update({ status: "WAITING_PERMISSION" })
+      .eq("id", taskId);
+
+    await supabase.from("notifications").insert({
+      user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
+      task_id: taskId,
+      category: "TASK_APPROVAL",
+      title: `Permission required: ${String(pr.tool_name ?? "Antigravity Action")}`,
+      subtitle: `${task.repository_name} · ${task.title}`,
+      body: String(pr.command_line ?? pr.action_title ?? "Tap Accept or Reject in SparkFlow."),
+      project_name: task.repository_name,
+      provider_kind: String(payload.provider_kind ?? task.provider_kind),
+      metadata_badge: "Permission",
+    });
+  }
+
+  if (payload.prompt_queue_update && typeof payload.prompt_queue_update === "object") {
+    const pq = payload.prompt_queue_update as Record<string, unknown>;
+    if (pq.id) {
+      const pqPatch: Record<string, unknown> = {};
+      if (pq.status) pqPatch.status = String(pq.status);
+      if (pq.error_message !== undefined) pqPatch.error_message = pq.error_message;
+      if (pq.started_at) pqPatch.started_at = String(pq.started_at);
+      if (pq.completed_at) pqPatch.completed_at = String(pq.completed_at);
+      await supabase.from("prompt_queue").update(pqPatch).eq("id", String(pq.id)).eq("task_id", taskId);
+    }
+  }
+
+  return jsonResponse({ ok: true, task_id: taskId, permission_request_id: createdPermissionId });
 });

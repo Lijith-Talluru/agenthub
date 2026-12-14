@@ -70,6 +70,12 @@
 		BEF2D931DF772930BCB4D458 /* AIUsageDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4794FA8468D7A02EB91CFD73 /* AIUsageDashboardView.swift */; };
 		8DABD1BB296D288DB76B6E2C /* LockScreenWidgetPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 626A055DA560F6B63DCF624A /* LockScreenWidgetPreviews.swift */; };
 		E7DA334A4865E5273EE9A3AB /* SakuraWidgetCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F026CE0B8B803D97933B04 /* SakuraWidgetCards.swift */; };
+		A11100010000000000000001 /* RemoteControlModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100010000000000000001 /* RemoteControlModels.swift */; };
+		A11100020000000000000002 /* RemoteControlStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100020000000000000002 /* RemoteControlStore.swift */; };
+		A11100030000000000000003 /* HomeRemoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100030000000000000003 /* HomeRemoteView.swift */; };
+		A11100040000000000000004 /* PermissionsQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100040000000000000004 /* PermissionsQueueView.swift */; };
+		A11100050000000000000005 /* PromptsControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100050000000000000005 /* PromptsControlView.swift */; };
+		A11100060000000000000006 /* UsageControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100060000000000000006 /* UsageControlView.swift */; };
 		B6356DF349D81D4C8B066228 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7548101916FAF166CBAF3C54 /* AppTheme.swift */; };
 		CBAC4312760B898645DFFB40 /* TaskStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E224F22E9DA66A0AA42B35C /* TaskStatus.swift */; };
 		C49D54140E16C60048E7080D /* CodingProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 717ED3E5BA8895AEA37F1C4E /* CodingProvider.swift */; };
@@ -181,6 +187,12 @@
 		4794FA8468D7A02EB91CFD73 /* AIUsageDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Usage/AIUsageDashboardView.swift"; sourceTree = "<group>"; };
 		626A055DA560F6B63DCF624A /* LockScreenWidgetPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Widgets/LockScreenWidgetPreviews.swift"; sourceTree = "<group>"; };
 		70F026CE0B8B803D97933B04 /* SakuraWidgetCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Widgets/SakuraWidgetCards.swift"; sourceTree = "<group>"; };
+		B11100010000000000000001 /* RemoteControlModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Models/RemoteControlModels.swift"; sourceTree = "<group>"; };
+		B11100020000000000000002 /* RemoteControlStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Services/RemoteControlStore.swift"; sourceTree = "<group>"; };
+		B11100030000000000000003 /* HomeRemoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/HomeRemoteView.swift"; sourceTree = "<group>"; };
+		B11100040000000000000004 /* PermissionsQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/PermissionsQueueView.swift"; sourceTree = "<group>"; };
+		B11100050000000000000005 /* PromptsControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/PromptsControlView.swift"; sourceTree = "<group>"; };
+		B11100060000000000000006 /* UsageControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/UsageControlView.swift"; sourceTree = "<group>"; };
 		233E238A98C7418DD80CB39F /* AgentHub.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AgentHub/AgentHub.entitlements"; sourceTree = "<group>"; };
 		4E334DE5F5CC71811DA6D441 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AgentHubWidgets/Info.plist"; sourceTree = "<group>"; };
 		38CFD9F902A446E8F2ACE232 /* AgentHubWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AgentHubWidgets/AgentHubWidgets.entitlements"; sourceTree = "<group>"; };
@@ -299,6 +311,12 @@
 				4794FA8468D7A02EB91CFD73,
 				626A055DA560F6B63DCF624A,
 				70F026CE0B8B803D97933B04,
+				B11100010000000000000001,
+				B11100020000000000000002,
+				B11100030000000000000003,
+				B11100040000000000000004,
+				B11100050000000000000005,
+				B11100060000000000000006,
 				233E238A98C7418DD80CB39F,
 			);
 			name = AgentHub;
@@ -513,6 +531,12 @@
 				BEF2D931DF772930BCB4D458 /* AIUsageDashboardView.swift in Sources */,
 				8DABD1BB296D288DB76B6E2C /* LockScreenWidgetPreviews.swift in Sources */,
 				E7DA334A4865E5273EE9A3AB /* SakuraWidgetCards.swift in Sources */,
+				A11100010000000000000001 /* RemoteControlModels.swift in Sources */,
+				A11100020000000000000002 /* RemoteControlStore.swift in Sources */,
+				A11100030000000000000003 /* HomeRemoteView.swift in Sources */,
+				A11100040000000000000004 /* PermissionsQueueView.swift in Sources */,
+				A11100050000000000000005 /* PromptsControlView.swift in Sources */,
+				A11100060000000000000006 /* UsageControlView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

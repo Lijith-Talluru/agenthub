@@ -5,7 +5,7 @@ import XCTest
 final class AgentHubTests: XCTestCase {
 
     func testTaskStatusLifecycleCompletenessAndTransitions() {
-        XCTAssertEqual(TaskStatus.allCases.count, 14)
+        XCTAssertEqual(TaskStatus.allCases.count, 16)
         XCTAssertTrue(TaskStatus.queued.canTransition(to: .starting))
         XCTAssertTrue(TaskStatus.reviewRequired.canTransition(to: .revisionRequested))
         XCTAssertTrue(TaskStatus.reviewRequired.canTransition(to: .approved))
@@ -379,5 +379,47 @@ final class AgentHubTests: XCTestCase {
 
         let terminalLog = ExecutionLogEntry(stage: .testing, severity: .step, entryKind: .terminal, message: "$ pytest")
         XCTAssertEqual(terminalLog.entryKind, .terminal)
+    }
+
+    func testFourCoreTabsAndRemoteControlModels() throws {
+        XCTAssertEqual(RootTab.allCases, [.home, .permissions, .prompts, .usage])
+
+        let permJSON = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "task_id": "22222222-2222-2222-2222-222222222222",
+          "tool_call_id": "call_1",
+          "rpc_request_id": "1",
+          "tool_name": "run_command",
+          "action_title": "Run npm test",
+          "command_line": "npm test",
+          "arguments": {"CommandLine": "npm test"},
+          "affected_files": ["package.json"],
+          "risk_level": "medium",
+          "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}],
+          "status": "PENDING",
+          "created_at": "2026-12-14T12:00:00Z"
+        }
+        """.data(using: .utf8)!
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decodedPerm = try decoder.decode(PermissionRequestItem.self, from: permJSON)
+        XCTAssertEqual(decodedPerm.toolName, "run_command")
+        XCTAssertEqual(decodedPerm.status, .pending)
+        XCTAssertEqual(decodedPerm.riskLevel, .medium)
+        XCTAssertEqual(decodedPerm.affectedFiles, ["package.json"])
+
+        let queued = PromptQueueItem(
+            id: UUID(),
+            taskID: UUID(),
+            promptText: "Improve mobile responsiveness",
+            status: .queued,
+            position: 1,
+            errorMessage: nil,
+            createdAt: Date(),
+            startedAt: nil,
+            completedAt: nil
+        )
+        XCTAssertEqual(queued.status, .queued)
     }
 }

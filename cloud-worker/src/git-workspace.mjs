@@ -29,39 +29,63 @@ export async function prepareIsolatedWorkspace({
   baseBranch = "main",
   featureBranch,
   isRevision = false,
+  preserveExistingWorkspace = false,
   accessToken = null,
 }) {
   const workspaceDir = path.join(workspaceRoot, taskId);
-  await fs.rm(workspaceDir, { recursive: true, force: true });
-  await fs.mkdir(workspaceDir, { recursive: true });
-
   const authUrl = buildAuthenticatedUrl(cloneUrl, accessToken);
-  await runGit(["clone", "--no-tags", authUrl, workspaceDir]);
-
-  await runGit(["config", "user.name", "AgentHub Cloud Worker"], { cwd: workspaceDir });
-  await runGit(["config", "user.email", "agenthub-worker@users.noreply.github.com"], { cwd: workspaceDir });
-
-  // Strip any embedded token from origin URL? Wait: keep askpass or re-apply only on push.
-  await runGit(["remote", "set-url", "origin", cloneUrl], { cwd: workspaceDir });
-
-  let checkedOutExisting = false;
-  if (isRevision) {
+  let hasExistingRepo = false;
+  if (preserveExistingWorkspace) {
     try {
-      await runGit(["fetch", authUrl, `${featureBranch}:refs/remotes/origin/${featureBranch}`], {
-        cwd: workspaceDir,
-      });
-      await runGit(["checkout", "-B", featureBranch, `refs/remotes/origin/${featureBranch}`], {
-        cwd: workspaceDir,
-      });
-      checkedOutExisting = true;
+      await fs.access(path.join(workspaceDir, ".git"));
+      hasExistingRepo = true;
     } catch {
-      checkedOutExisting = false;
+      hasExistingRepo = false;
     }
   }
 
-  if (!checkedOutExisting) {
-    await runGit(["checkout", baseBranch], { cwd: workspaceDir });
-    await runGit(["checkout", "-B", featureBranch], { cwd: workspaceDir });
+  let checkedOutExisting = false;
+  if (hasExistingRepo) {
+    await runGit(["config", "user.name", "AgentHub Cloud Worker"], { cwd: workspaceDir });
+    await runGit(["config", "user.email", "agenthub-worker@users.noreply.github.com"], { cwd: workspaceDir });
+    await runGit(["remote", "set-url", "origin", cloneUrl], { cwd: workspaceDir });
+    try {
+      await runGit(["fetch", authUrl, `${baseBranch}:refs/remotes/origin/${baseBranch}`], { cwd: workspaceDir });
+    } catch { /* offline or private mirror recovery continues with local objects */ }
+    const { stdout: currentBranch } = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: workspaceDir }).catch(() => ({ stdout: "" }));
+    if (currentBranch.trim() === featureBranch) {
+      checkedOutExisting = true;
+    } else {
+      await runGit(["checkout", "-B", featureBranch], { cwd: workspaceDir });
+      checkedOutExisting = true;
+    }
+  } else {
+    await fs.rm(workspaceDir, { recursive: true, force: true });
+    await fs.mkdir(workspaceDir, { recursive: true });
+    await runGit(["clone", "--no-tags", authUrl, workspaceDir]);
+
+    await runGit(["config", "user.name", "AgentHub Cloud Worker"], { cwd: workspaceDir });
+    await runGit(["config", "user.email", "agenthub-worker@users.noreply.github.com"], { cwd: workspaceDir });
+    await runGit(["remote", "set-url", "origin", cloneUrl], { cwd: workspaceDir });
+
+    if (isRevision) {
+      try {
+        await runGit(["fetch", authUrl, `${featureBranch}:refs/remotes/origin/${featureBranch}`], {
+          cwd: workspaceDir,
+        });
+        await runGit(["checkout", "-B", featureBranch, `refs/remotes/origin/${featureBranch}`], {
+          cwd: workspaceDir,
+        });
+        checkedOutExisting = true;
+      } catch {
+        checkedOutExisting = false;
+      }
+    }
+
+    if (!checkedOutExisting) {
+      await runGit(["checkout", baseBranch], { cwd: workspaceDir });
+      await runGit(["checkout", "-B", featureBranch], { cwd: workspaceDir });
+    }
   }
 
   const { stdout: baseSha } = await runGit(["rev-parse", "HEAD"], { cwd: workspaceDir });

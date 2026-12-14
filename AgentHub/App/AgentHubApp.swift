@@ -11,8 +11,6 @@ struct AgentHubApp: App {
                 Group {
                     if !environment.isLiveSupabaseActive {
                         AuthOnboardingView(environment: environment)
-                    } else if environment.workspaceStore.activeProfile == nil {
-                        ProfileSelectionView(environment: environment)
                     } else {
                         RootTabView(environment: environment)
                     }

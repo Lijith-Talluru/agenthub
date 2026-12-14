@@ -253,7 +253,8 @@ enum LiveActivityStage: String, CaseIterable, Codable, Identifiable, Sendable {
         case .queued: return .taskQueued
         case .starting: return .initializingEnvironment
         case .cloning: return .cloningRepository
-        case .coding, .revisionRequested: return .generatingChanges
+        case .coding, .revisionRequested, .paused: return .generatingChanges
+        case .waitingPermission: return .waitingForApproval
         case .testing: return .runningTests
         case .buildingPreview: return .preparingPreview
         case .reviewRequired: return .waitingForApproval

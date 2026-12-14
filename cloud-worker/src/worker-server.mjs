@@ -24,9 +24,114 @@ export function createWorkerServer({
   supabaseClient = new SupabaseWorkerClient(),
 } = {}) {
   const activeTasks = new Map();
+  const taskControlRegistry = new Map();
+  const permissionDecisions = new Map();
+  const permissionWaiters = new Map();
+
+  const permissionBroker = {
+    deliver(permissionRequestId, decisionPayload) {
+      if (!permissionRequestId) return;
+      permissionDecisions.set(permissionRequestId, decisionPayload);
+      const waiters = permissionWaiters.get(permissionRequestId);
+      if (waiters) {
+        for (const wake of waiters) wake(decisionPayload);
+        permissionWaiters.delete(permissionRequestId);
+      }
+    },
+    consumeDecision(permissionRequestId) {
+      const hit = permissionDecisions.get(permissionRequestId) ?? null;
+      if (hit) permissionDecisions.delete(permissionRequestId);
+      return hit;
+    },
+    waitNext(permissionRequestId, timeoutMs = 1500) {
+      const immediate = permissionDecisions.get(permissionRequestId);
+      if (immediate) return Promise.resolve(immediate);
+      return new Promise((resolve) => {
+        let settled = false;
+        const wake = (val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(val ?? null);
+        };
+        const timer = setTimeout(() => {
+          const set = permissionWaiters.get(permissionRequestId);
+          set?.delete(wake);
+          wake(null);
+        }, timeoutMs);
+        if (!permissionWaiters.has(permissionRequestId)) {
+          permissionWaiters.set(permissionRequestId, new Set());
+        }
+        permissionWaiters.get(permissionRequestId).add(wake);
+      });
+    },
+  };
+
   let shuttingDown = false;
   let lastActivityMs = Date.now();
   let idleTimer = null;
+
+  const launchTask = (taskId, action, prTitle = null, prBody = null) => {
+    if (activeTasks.has(taskId)) return false;
+    const runPromise = (async () => {
+      try {
+        await executeFn({
+          taskId,
+          action,
+          prTitle,
+          prBody,
+          workspaceRoot: process.env.AGENTHUB_WORKSPACE_ROOT || path.join(os.tmpdir(), "agenthub-workspaces"),
+          supabaseClient,
+          permissionBroker,
+          taskControlRegistry,
+        });
+      } catch (err) {
+        console.error(`[worker-server] task ${taskId} failed:`, err.message);
+      } finally {
+        activeTasks.delete(taskId);
+        taskControlRegistry.delete(taskId);
+        lastActivityMs = Date.now();
+        void sendHeartbeat();
+      }
+    })();
+    activeTasks.set(taskId, runPromise);
+    return true;
+  };
+
+  const recoverInterruptedTasks = async () => {
+    if (shuttingDown || typeof supabaseClient.fetchInterruptedTasks !== "function") return [];
+    const interrupted = await supabaseClient.fetchInterruptedTasks().catch(() => []);
+    const recovered = [];
+    for (const row of interrupted) {
+      if (row?.id && !activeTasks.has(row.id)) {
+        launchTask(row.id, "recover");
+        recovered.push(row.id);
+      }
+    }
+    if (recovered.length > 0) {
+      console.log(`[worker-server] recovered ${recovered.length} interrupted task(s): ${recovered.join(", ")}`);
+    }
+    return recovered;
+  };
+
+  const readVerifiedJson = async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rawBody = Buffer.concat(chunks).toString("utf8");
+    const signature = req.headers["x-agenthub-signature"];
+    if (!verifyIncomingSignature(callbackSecret, rawBody, Array.isArray(signature) ? signature[0] : signature)) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Invalid HMAC signature." }));
+      return null;
+    }
+    try {
+      return JSON.parse(rawBody);
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Invalid JSON body." }));
+      return null;
+    }
+  };
 
   const sendHeartbeat = async (statusOverride) => {
     if (!supabaseClient.supabaseUrl || !callbackSecret) return;
@@ -73,25 +178,8 @@ export function createWorkerServer({
         return;
       }
 
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const rawBody = Buffer.concat(chunks).toString("utf8");
-      const signature = req.headers["x-agenthub-signature"];
-
-      if (!verifyIncomingSignature(callbackSecret, rawBody, Array.isArray(signature) ? signature[0] : signature)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Invalid HMAC signature." }));
-        return;
-      }
-
-      let payload;
-      try {
-        payload = JSON.parse(rawBody);
-      } catch {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Invalid JSON body." }));
-        return;
-      }
+      const payload = await readVerifiedJson(req, res);
+      if (!payload) return;
 
       const taskId = String(payload.task_id || "");
       const action = String(payload.action || "start");
@@ -101,35 +189,46 @@ export function createWorkerServer({
         return;
       }
 
-      if (activeTasks.has(taskId)) {
+      if (!launchTask(taskId, action, payload.pr_title ?? null, payload.pr_body ?? null)) {
         res.writeHead(409, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: `Task ${taskId} is already executing on this worker.` }));
         return;
       }
 
-      const runPromise = (async () => {
-        try {
-          await executeFn({
-            taskId,
-            action,
-            prTitle: payload.pr_title ?? null,
-            prBody: payload.pr_body ?? null,
-            workspaceRoot: process.env.AGENTHUB_WORKSPACE_ROOT || path.join(os.tmpdir(), "agenthub-workspaces"),
-            supabaseClient,
-          });
-        } catch (err) {
-          console.error(`[worker-server] task ${taskId} failed:`, err.message);
-        } finally {
-          activeTasks.delete(taskId);
-          lastActivityMs = Date.now();
-          void sendHeartbeat();
-        }
-      })();
-
-      activeTasks.set(taskId, runPromise);
       void sendHeartbeat();
       res.writeHead(202, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ accepted: true, task_id: taskId, action, workerName }));
+      return;
+    }
+
+    if (req.method === "POST" && urlPath === "/permission-decision") {
+      const payload = await readVerifiedJson(req, res);
+      if (!payload) return;
+      const permId = String(payload.permission_request_id || "");
+      if (!permId) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "permission_request_id is required." }));
+        return;
+      }
+      permissionBroker.deliver(permId, {
+        decision: payload.decision,
+        decision_option_id: payload.decision_option_id,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ delivered: true, permission_request_id: permId }));
+      return;
+    }
+
+    if (req.method === "POST" && urlPath === "/task-control") {
+      const payload = await readVerifiedJson(req, res);
+      if (!payload) return;
+      const taskId = String(payload.task_id || "");
+      const control = String(payload.control || "");
+      if (control === "pause" || control === "cancel") {
+        taskControlRegistry.get(taskId)?.cancelCurrentTurn?.();
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, task_id: taskId, control }));
       return;
     }
 
@@ -155,16 +254,17 @@ export function createWorkerServer({
     idleTimer.unref?.();
   }
 
-  return { server, sendHeartbeat, gracefulShutdown, activeTasks };
+  return { server, sendHeartbeat, gracefulShutdown, recoverInterruptedTasks, permissionBroker, activeTasks };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 8080);
-  const { server, sendHeartbeat, gracefulShutdown } = createWorkerServer();
+  const { server, sendHeartbeat, gracefulShutdown, recoverInterruptedTasks } = createWorkerServer();
 
   server.listen(port, "0.0.0.0", () => {
-    console.log(`AgentHub container worker listening on :${port}`);
+    console.log(`SparkFlow persistent worker listening on :${port}`);
     void sendHeartbeat("online");
+    void recoverInterruptedTasks();
   });
 
   const timer = setInterval(() => void sendHeartbeat(), 60_000);

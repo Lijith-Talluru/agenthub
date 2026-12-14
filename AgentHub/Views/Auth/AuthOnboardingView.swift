@@ -3,14 +3,11 @@ import SwiftUI
 struct AuthOnboardingView: View {
     @Bindable var environment: AppEnvironment
 
-    @State private var supabaseURLDraft: String = ""
-    @State private var publishableKeyDraft: String = ""
     @State private var emailDraft: String = ""
     @State private var passwordDraft: String = ""
     @State private var isBusy = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
-    @State private var isEditingBackend = false
 
     var body: some View {
         ZStack {
@@ -45,7 +42,7 @@ struct AuthOnboardingView: View {
                             .font(.largeTitle.weight(.bold))
                             .foregroundStyle(AppTheme.textPrimary)
 
-                        Text("Sign in to access your isolated cloud workspaces, Antigravity accounts, and live previews.")
+                        Text("Remote control center for Google Antigravity — submit prompts, approve permissions, and inspect previews even when your laptop is OFF.")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                             .multilineTextAlignment(.center)
@@ -99,51 +96,11 @@ struct AuthOnboardingView: View {
                             }
                         }
 
-                        SectionCard {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Button {
-                                    withAnimation { isEditingBackend.toggle() }
-                                } label: {
-                                    HStack {
-                                        Label("Supabase Backend Configuration", systemImage: "server.rack")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Text(environment.settings.isSupabaseConfigured ? "Configured" : "Required")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(environment.settings.isSupabaseConfigured ? AppTheme.success : AppTheme.mutedVermilion)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-
-                                if isEditingBackend || !environment.settings.isSupabaseConfigured {
-                                    TextField("https://your-project.supabase.co", text: $supabaseURLDraft)
-                                        .textInputAutocapitalization(.never)
-                                        .autocorrectionDisabled()
-                                        .keyboardType(.URL)
-                                        .font(.caption)
-                                        .padding(10)
-                                        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                                    TextField("Supabase Publishable Key (sb_publishable_...)", text: $publishableKeyDraft)
-                                        .textInputAutocapitalization(.never)
-                                        .autocorrectionDisabled()
-                                        .font(.caption)
-                                        .padding(10)
-                                        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                                    Button("Save Endpoint") {
-                                        var updated = environment.settings
-                                        updated.supabaseProjectURL = supabaseURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        updated.supabaseAnonKeyPlaceholder = publishableKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        environment.settings = updated
-                                        statusMessage = "Supabase endpoint saved locally."
-                                        isEditingBackend = false
-                                    }
-                                    .font(.caption.weight(.semibold))
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(AppTheme.inkButton)
-                                }
+                        if !environment.settings.isSupabaseConfigured {
+                            SectionCard {
+                                Text("Configure SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in the Xcode app target Info.plist / xcconfig before signing in.")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.mutedVermilion)
                             }
                         }
                     }
@@ -151,10 +108,6 @@ struct AuthOnboardingView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 32)
             }
-        }
-        .onAppear {
-            supabaseURLDraft = environment.settings.supabaseProjectURL
-            publishableKeyDraft = environment.settings.supabaseAnonKeyPlaceholder
         }
     }
 
@@ -167,6 +120,8 @@ struct AuthOnboardingView: View {
             _ = try await environment.supabaseClient.signIn(email: emailDraft, password: passwordDraft)
             passwordDraft = ""
             await environment.workspaceStore.loadProfiles()
+            await environment.reloadActiveWorkspaceData()
+            await environment.connectRealtime()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -181,6 +136,8 @@ struct AuthOnboardingView: View {
             _ = try await environment.supabaseClient.signUp(email: emailDraft, password: passwordDraft)
             passwordDraft = ""
             await environment.workspaceStore.loadProfiles()
+            await environment.reloadActiveWorkspaceData()
+            await environment.connectRealtime()
         } catch {
             errorMessage = error.localizedDescription
         }
