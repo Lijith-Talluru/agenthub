@@ -577,6 +577,8 @@ struct HomeRemoteView: View {
                                     .font(.system(size: 9.5, weight: .bold))
                                 Text(pillTitle)
                                     .font(.caption2.weight(.bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .foregroundStyle(hasApproval ? AppTheme.champagneGold : AppTheme.softWhite)
                             .padding(.horizontal, 8)

@@ -487,7 +487,8 @@ struct SakuraCurvedDockBar: View {
                     )
             }
             .shadow(color: Color.black.opacity(0.35), radius: 16, x: 0, y: -4)
-            .frame(height: 78)
+            .padding(.top, 6)
+            .frame(height: 84)
 
             HStack(spacing: 0) {
                 dockTabItem(tab: .home, title: "Home", symbol: "house", selectedSymbol: "house.fill", badgeCount: 0)
@@ -500,7 +501,7 @@ struct SakuraCurvedDockBar: View {
                 dockTabItem(tab: .settings, title: "Settings", symbol: "gearshape", selectedSymbol: "gearshape.fill", badgeCount: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.top, 22)
+            .padding(.top, 28)
 
             Button(action: onCenterCommandTap) {
                 ZStack {
@@ -564,7 +565,7 @@ struct SakuraCurvedDockBar: View {
                 }
             }
             .buttonStyle(.plain)
-            .offset(y: -5)
+            .offset(y: 1)
             .accessibilityLabel("Quick Command Composer")
             .onChange(of: landingBurstTrigger) { _, newValue in
                 guard newValue > 0, !reduceMotion else { return }
@@ -580,7 +581,7 @@ struct SakuraCurvedDockBar: View {
                 }
             }
         }
-        .frame(height: 78)
+        .frame(height: 84)
     }
 
     private func dockTabItem(tab: RootTab, title: String, symbol: String, selectedSymbol: String, badgeCount: Int) -> some View {

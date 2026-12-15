@@ -281,20 +281,42 @@ Deno.serve(async (req: Request) => {
     const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadStr));
     const sigHex = Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 
-    const vmResp = await fetch(`${String(worker.endpoint_url).replace(/\/+$/, "")}/dispatch`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-AgentHub-Signature": `sha256=${sigHex}`,
-      },
-      body: payloadStr,
-    });
-    if (!vmResp.ok) {
-      const detail = await vmResp.text();
-      return errorResponse(`Container worker dispatch failed (${vmResp.status}): ${detail}`, 502);
+    try {
+      const vmResp = await fetch(`${String(worker.endpoint_url).replace(/\/+$/, "")}/dispatch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-AgentHub-Signature": `sha256=${sigHex}`,
+        },
+        body: payloadStr,
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!vmResp.ok) {
+        const detail = await vmResp.text().catch(() => "");
+        return jsonResponse({
+          dispatched: false,
+          queued: true,
+          execution_target: "container_worker",
+          worker_id: worker.id,
+          task_id: task.id,
+          action: body.action,
+          note: `Task queued cleanly; worker tunnel returned ${vmResp.status}. Windows host poller will execute it shortly. (${detail.slice(0, 120)})`,
+        }, 202);
+      }
+      await supabaseAdmin.from("tasks").update({ worker_id: worker.id }).eq("id", task.id);
+      return jsonResponse({ dispatched: true, execution_target: "container_worker", worker_id: worker.id, task_id: task.id, action: body.action }, 202);
+    } catch (fetchErr) {
+      const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+      return jsonResponse({
+        dispatched: false,
+        queued: true,
+        execution_target: "container_worker",
+        worker_id: worker.id,
+        task_id: task.id,
+        action: body.action,
+        note: `Task queued cleanly; waiting for Windows host poller (${msg.slice(0, 120)}).`,
+      }, 202);
     }
-    await supabaseAdmin.from("tasks").update({ worker_id: worker.id }).eq("id", task.id);
-    return jsonResponse({ dispatched: true, execution_target: "container_worker", worker_id: worker.id, task_id: task.id, action: body.action }, 202);
   }
 
   // Dispatch external GitHub Actions Cloud Worker (Phase 3 executes inside the runner, never here).

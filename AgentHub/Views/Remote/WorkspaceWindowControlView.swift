@@ -133,6 +133,12 @@ struct WorkspaceWindowControlView: View {
             environment.selectedWorkspaceID = activeWorkspaceID
             await refreshWindowContext()
         }
+        .onAppear {
+            environment.hiddenDockScreens.insert("WorkspaceWindowControlView")
+        }
+        .onDisappear {
+            environment.hiddenDockScreens.remove("WorkspaceWindowControlView")
+        }
         .onChange(of: activeWorkspaceID) { _, newID in
             environment.selectedWorkspaceID = newID
             selectedSessionTaskID = nil

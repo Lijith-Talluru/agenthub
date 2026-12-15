@@ -141,6 +141,23 @@ export function createWorkerServer({
     return recovered;
   };
 
+  const pollQueuedTasks = async () => {
+    if (shuttingDown || typeof supabaseClient.fetchQueuedTasks !== "function") return [];
+    const queued = await supabaseClient.fetchQueuedTasks().catch(() => []);
+    const started = [];
+    for (const row of queued) {
+      if (!row?.id || activeTasks.has(row.id)) continue;
+      const action = row.status === "REVISION_REQUESTED" ? "revise" : "start";
+      if (launchTask(row.id, action)) {
+        started.push(row.id);
+      }
+    }
+    if (started.length > 0) {
+      console.log(`[worker-server] picked up ${started.length} queued task(s): ${started.join(", ")}`);
+    }
+    return started;
+  };
+
   const readVerifiedJson = async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -314,6 +331,7 @@ export function createWorkerServer({
     setHeartbeatExtraProvider,
     gracefulShutdown,
     recoverInterruptedTasks,
+    pollQueuedTasks,
     permissionBroker,
     activeTasks,
     activeSessionRegistry,

@@ -109,6 +109,12 @@ struct TaskDetailView: View {
                 ContentUnavailableView("Task Not Found", systemImage: "exclamationmark.triangle")
             }
         }
+        .onAppear {
+            environment.hiddenDockScreens.insert("TaskDetailView")
+        }
+        .onDisappear {
+            environment.hiddenDockScreens.remove("TaskDetailView")
+        }
     }
 
     // MARK: - Screen 4: Task Progress View (1:1 Reference Match)

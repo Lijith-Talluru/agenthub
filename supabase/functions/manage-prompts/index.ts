@@ -64,6 +64,7 @@ async function notifyPersistentWorker(
         "X-AgentHub-Signature": sig,
       },
       body: bodyStr,
+      signal: AbortSignal.timeout(8000),
     });
     return resp.ok;
   } catch {
@@ -154,7 +155,6 @@ Deno.serve(async (req: Request) => {
     });
 
     const activeStatuses = new Set([
-      "QUEUED",
       "STARTING",
       "CLONING",
       "CODING",
@@ -166,7 +166,18 @@ Deno.serve(async (req: Request) => {
     ]);
 
     let dispatched = false;
-    if (!activeStatuses.has(String(task.status))) {
+    const statusStr = String(task.status);
+    if (statusStr === "QUEUED") {
+      dispatched = await notifyPersistentWorker(supabaseAdmin, task.worker_id, "/dispatch", {
+        task_id: task.id,
+        local_workspace_id: task.local_workspace_id ?? null,
+        window_id: task.window_id ?? null,
+        acp_session_id: task.antigravity_session_id ?? null,
+        action: "start",
+        pr_title: task.title,
+        pr_body: "",
+      });
+    } else if (!activeStatuses.has(statusStr)) {
       await supabaseAdmin
         .from("tasks")
         .update({

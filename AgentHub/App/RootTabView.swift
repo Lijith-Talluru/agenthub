@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct RootTabView: View {
     @Bindable var environment: AppEnvironment
@@ -6,6 +9,7 @@ struct RootTabView: View {
     var dockOpacity: Double = 1.0
     var landingBurstTrigger: Int = 0
     @State private var isShowingQuickPrompt = false
+    @State private var isKeyboardVisible = false
 
     var body: some View {
         Group {
@@ -29,18 +33,33 @@ struct RootTabView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SakuraCurvedDockBar(
-                selectedTab: $environment.selectedTab,
-                pendingApprovalsCount: environment.remoteControlStore.pendingPermissionsCount,
-                isRecordingVoice: false,
-                showCenterFlower: showDockFlower,
-                landingBurstTrigger: landingBurstTrigger,
-                onCenterCommandTap: {
-                    isShowingQuickPrompt = true
-                }
-            )
-            .opacity(dockOpacity)
+            if !isKeyboardVisible && !environment.isBottomDockHidden {
+                SakuraCurvedDockBar(
+                    selectedTab: $environment.selectedTab,
+                    pendingApprovalsCount: environment.remoteControlStore.pendingPermissionsCount,
+                    isRecordingVoice: false,
+                    showCenterFlower: showDockFlower,
+                    landingBurstTrigger: landingBurstTrigger,
+                    onCenterCommandTap: {
+                        isShowingQuickPrompt = true
+                    }
+                )
+                .opacity(dockOpacity)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        #if canImport(UIKit)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) {
+                isKeyboardVisible = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) {
+                isKeyboardVisible = false
+            }
+        }
+        #endif
         .sheet(isPresented: $isShowingQuickPrompt) {
             NavigationStack {
                 PromptsControlView(environment: environment)

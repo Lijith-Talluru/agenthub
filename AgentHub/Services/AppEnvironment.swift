@@ -296,6 +296,8 @@ final class AppEnvironment {
     var preselectedRepositoryForNewTask: RepositoryProject?
     var isPresentingNewTaskModal: Bool = false
     var isPresentingProfileSwitcher: Bool = false
+    var hiddenDockScreens: Set<String> = []
+    var isBottomDockHidden: Bool { !hiddenDockScreens.isEmpty }
     var activeDeepLink: AgentHubDeepLink? = nil
 
     var isLiveSupabaseActive: Bool {

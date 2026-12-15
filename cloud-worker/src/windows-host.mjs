@@ -391,14 +391,21 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
     worker.sendHeartbeat(status).catch(() => {});
   }, Number(process.env.AGENTHUB_HEARTBEAT_MS || 12000));
 
-  worker.recoverInterruptedTasks().catch((err) => {
-    console.error("[sparkflow-win-host] Interrupted task recovery failed:", err);
-  });
+  const queuePollInterval = setInterval(() => {
+    worker.pollQueuedTasks().catch(() => {});
+  }, Number(process.env.AGENTHUB_QUEUE_POLL_MS || 5000));
+
+  worker.recoverInterruptedTasks()
+    .then(() => worker.pollQueuedTasks())
+    .catch((err) => {
+      console.error("[sparkflow-win-host] Interrupted/queued task recovery failed:", err);
+    });
 
   async function shutdown(signal = "SIGTERM") {
     if (stopping) return;
     stopping = true;
     clearInterval(heartbeatInterval);
+    clearInterval(queuePollInterval);
     watcher.close();
     if (tunnelRestartTimer) clearTimeout(tunnelRestartTimer);
     if (tunnelChild && !tunnelChild.killed) {

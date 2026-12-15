@@ -33,6 +33,7 @@ import { detectFrameworkAndCommands, loadProjectInstructions } from "../src/proj
 import { parseUnifiedDiff, pushFeatureBranch, rollbackFeatureBranch } from "../src/git-workspace.mjs";
 import { executeWorkerTask } from "../src/run-worker.mjs";
 import { createWorkerServer } from "../src/worker-server.mjs";
+import { SupabaseWorkerClient } from "../src/supabase-client.mjs";
 import {
   applyWindowsHostDefaults,
   buildCloudflaredArgs,
@@ -1994,4 +1995,90 @@ test("multi-window discovery, close/reopen lifecycle, and isolated concurrent AC
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test("createWorkerServer pollQueuedTasks picks up QUEUED/REVISION_REQUESTED once and skips duplicates", async () => {
+  const launched = [];
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+
+  const fakeClient = {
+    async fetchQueuedTasks() {
+      return [
+        { id: "task-q-1", status: "QUEUED", execution_target: "container_worker" },
+        { id: "task-r-2", status: "REVISION_REQUESTED", execution_target: "container_worker" },
+      ];
+    },
+    async fetchInterruptedTasks() {
+      return [];
+    },
+    async emitCallback() {
+      return { ok: true };
+    },
+  };
+
+  const server = createWorkerServer({
+    supabaseClient: fakeClient,
+    executeFn: async ({ taskId, action }) => {
+      launched.push({ taskId, action });
+      if (taskId === "task-q-1") {
+        await firstGate;
+      }
+    },
+  });
+
+  try {
+    const firstBatch = await server.pollQueuedTasks();
+    assert.deepEqual(firstBatch, ["task-q-1", "task-r-2"]);
+    await new Promise((r) => setTimeout(r, 10));
+
+    // task-q-1 is still in flight; pollQueuedTasks must not launch it a second time.
+    const secondBatch = await server.pollQueuedTasks();
+    assert.ok(!secondBatch.includes("task-q-1"));
+    assert.equal(launched.filter((x) => x.taskId === "task-q-1").length, 1);
+    assert.equal(launched.find((x) => x.taskId === "task-q-1")?.action, "start");
+    assert.equal(launched.find((x) => x.taskId === "task-r-2")?.action, "revise");
+  } finally {
+    releaseFirst();
+    await server.gracefulShutdown();
+  }
+});
+
+test("SupabaseWorkerClient fetchTaskBundle handles null repository_id using local_workspace_id", async () => {
+  const requestedPaths = [];
+  const fakeFetch = async (url) => {
+    const parsed = new URL(url);
+    const full = `${parsed.pathname}${parsed.search}`;
+    requestedPaths.push(full);
+    if (full.includes("/rest/v1/tasks?")) {
+      return new Response(
+        JSON.stringify([{ id: "task-local-1", repository_id: null, local_workspace_id: "lw-1" }]),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (full.includes("/rest/v1/cloud_workspaces?")) {
+      return new Response(
+        JSON.stringify([{ id: "lw-1", workspace_path: "C:\\Users\\tallu\\Downloads\\Kairo\\antigravity-ios-app" }]),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (full.includes("/rest/v1/task_messages?")) {
+      return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("[]", { status: 400 });
+  };
+
+  const client = new SupabaseWorkerClient({
+    supabaseUrl: "https://example.supabase.co",
+    serviceRoleKey: "sb_secret_test",
+    fetchImpl: fakeFetch,
+  });
+
+  const bundle = await client.fetchTaskBundle("task-local-1");
+  assert.equal(bundle.task.id, "task-local-1");
+  assert.equal(bundle.repository, null);
+  assert.equal(bundle.localWorkspace.id, "lw-1");
+  assert.ok(!requestedPaths.some((p) => p.includes("repositories?id=eq.null")));
 });

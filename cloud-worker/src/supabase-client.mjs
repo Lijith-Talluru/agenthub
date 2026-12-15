@@ -66,12 +66,20 @@ export class SupabaseWorkerClient {
     const task = tasks[0];
     if (!task) throw new Error(`Task ${taskId} not found.`);
 
-    const repos = await this.restGet(`repositories?id=eq.${encodeURIComponent(task.repository_id)}&select=*`);
-    const repository = repos[0];
-    if (!repository) throw new Error(`Repository ${task.repository_id} not found.`);
+    let repository = null;
+    if (task.repository_id) {
+      const repos = await this.restGet(`repositories?id=eq.${encodeURIComponent(task.repository_id)}&select=*`);
+      repository = repos[0] ?? null;
+    }
+
+    let localWorkspace = null;
+    if (task.local_workspace_id) {
+      const wss = await this.restGet(`cloud_workspaces?id=eq.${encodeURIComponent(task.local_workspace_id)}&select=*`).catch(() => []);
+      localWorkspace = wss[0] ?? null;
+    }
 
     let installation = null;
-    if (repository.installation_id) {
+    if (repository?.installation_id) {
       const insts = await this.restGet(
         `github_installations?id=eq.${encodeURIComponent(repository.installation_id)}&select=*`,
       );
@@ -82,16 +90,21 @@ export class SupabaseWorkerClient {
       `task_messages?task_id=eq.${encodeURIComponent(taskId)}&order=created_at.asc`,
     );
 
-    const memories = await this.restGet(
-      `project_memories?repository_id=eq.${encodeURIComponent(task.repository_id)}&user_id=eq.${encodeURIComponent(task.user_id)}&limit=1`,
-    ).catch(() => []);
+    let projectMemory = null;
+    if (task.repository_id) {
+      const memories = await this.restGet(
+        `project_memories?repository_id=eq.${encodeURIComponent(task.repository_id)}&user_id=eq.${encodeURIComponent(task.user_id)}&limit=1`,
+      ).catch(() => []);
+      projectMemory = memories[0] ?? null;
+    }
 
     return {
       task,
       repository,
+      localWorkspace,
       installation,
       messages,
-      projectMemory: memories[0] ?? null,
+      projectMemory,
       antigravityCredentials: null,
       githubToken: null,
     };
@@ -127,6 +140,13 @@ export class SupabaseWorkerClient {
     if (!this.serviceRoleKey) return [];
     return this.restGet(
       "tasks?status=in.(STARTING,CLONING,CODING,WAITING_PERMISSION,TESTING,BUILDING_PREVIEW)&cancel_requested=eq.false&is_paused=eq.false&order=updated_at.desc&limit=10&select=id,status,antigravity_session_id,acp_cwd,updated_at",
+    ).catch(() => []);
+  }
+
+  async fetchQueuedTasks() {
+    if (!this.serviceRoleKey) return [];
+    return this.restGet(
+      "tasks?status=in.(QUEUED,REVISION_REQUESTED)&execution_target=eq.container_worker&cancel_requested=eq.false&is_paused=eq.false&order=created_at.asc&limit=10&select=id,status,worker_id,execution_target,created_at",
     ).catch(() => []);
   }
 
