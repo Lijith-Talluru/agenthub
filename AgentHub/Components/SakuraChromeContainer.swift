@@ -455,7 +455,17 @@ struct SakuraCurvedDockBar: View {
     @Binding var selectedTab: RootTab
     let pendingApprovalsCount: Int
     let isRecordingVoice: Bool
+    var sakuraNamespace: Namespace.ID
+    var sharedFlowerID: String = "sparkflow.shared.sakura"
+    var showCenterFlower: Bool = true
+    var landingBurstTrigger: Int = 0
     let onCenterCommandTap: () -> Void
+
+    @State private var rippleScale: CGFloat = 0.85
+    @State private var rippleOpacity: Double = 0
+    @State private var burstRadius: CGFloat = 14
+    @State private var burstOpacity: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -505,6 +515,24 @@ struct SakuraCurvedDockBar: View {
 
             Button(action: onCenterCommandTap) {
                 ZStack {
+                    // One-shot golden ripple when loading Sakura lands
+                    Circle()
+                        .stroke(AppTheme.champagneGold.opacity(rippleOpacity), lineWidth: 1.8)
+                        .frame(width: 56, height: 56)
+                        .scaleEffect(rippleScale)
+                        .allowsHitTesting(false)
+
+                    // Subtle tiny 5-petal burst around emblem on landing
+                    ForEach(0..<5, id: \.self) { idx in
+                        Ellipse()
+                            .fill(AppTheme.sakuraPink.opacity(burstOpacity))
+                            .frame(width: 6.5, height: 4)
+                            .rotationEffect(.degrees(Double(idx) * 72 + 25))
+                            .offset(y: -burstRadius)
+                            .rotationEffect(.degrees(Double(idx) * 72))
+                    }
+                    .allowsHitTesting(false)
+
                     Circle()
                         .fill(
                             RadialGradient(
@@ -528,13 +556,32 @@ struct SakuraCurvedDockBar: View {
                         )
                         .shadow(color: AppTheme.mutedGold.opacity(0.36), radius: 10, x: 0, y: 2)
 
-                    SakuraBlossomMark(size: 32)
-                        .shadow(color: AppTheme.sakuraPink.opacity(0.45), radius: 6, x: 0, y: 0)
+                    if showCenterFlower {
+                        SakuraBlossomMark(size: 32)
+                            .shadow(color: AppTheme.sakuraPink.opacity(0.42), radius: 6, x: 0, y: 0)
+                            .matchedGeometryEffect(id: sharedFlowerID, in: sakuraNamespace)
+                    } else {
+                        Color.clear
+                            .frame(width: 32, height: 32)
+                    }
                 }
             }
             .buttonStyle(.plain)
             .offset(y: -5)
             .accessibilityLabel("Quick Command Composer")
+            .onChange(of: landingBurstTrigger) { _, newValue in
+                guard newValue > 0, !reduceMotion else { return }
+                rippleScale = 0.92
+                rippleOpacity = 0.9
+                burstRadius = 22
+                burstOpacity = 0.88
+                withAnimation(.easeOut(duration: 0.65)) {
+                    rippleScale = 1.95
+                    rippleOpacity = 0
+                    burstRadius = 46
+                    burstOpacity = 0
+                }
+            }
         }
         .frame(height: 78)
     }

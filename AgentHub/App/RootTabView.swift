@@ -2,6 +2,10 @@ import SwiftUI
 
 struct RootTabView: View {
     @Bindable var environment: AppEnvironment
+    var sakuraNamespace: Namespace.ID
+    var showDockFlower: Bool = true
+    var dockOpacity: Double = 1.0
+    var landingBurstTrigger: Int = 0
     @State private var isShowingQuickPrompt = false
 
     var body: some View {
@@ -39,10 +43,15 @@ struct RootTabView: View {
                 selectedTab: $environment.selectedTab,
                 pendingApprovalsCount: environment.remoteControlStore.pendingPermissionsCount,
                 isRecordingVoice: false,
+                sakuraNamespace: sakuraNamespace,
+                sharedFlowerID: "sparkflow.shared.sakura",
+                showCenterFlower: showDockFlower,
+                landingBurstTrigger: landingBurstTrigger,
                 onCenterCommandTap: {
                     isShowingQuickPrompt = true
                 }
             )
+            .opacity(dockOpacity)
         }
         .sheet(isPresented: $isShowingQuickPrompt) {
             NavigationStack {

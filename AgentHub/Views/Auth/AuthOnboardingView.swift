@@ -17,7 +17,7 @@ struct AuthOnboardingView: View {
                 .opacity(0.24)
                 .ignoresSafeArea()
 
-            AppTheme.warmIvory.opacity(0.82)
+            AppTheme.canvasBackground.opacity(0.86)
                 .ignoresSafeArea()
 
             SakuraTopWatermark(height: 165, opacity: 0.42)
