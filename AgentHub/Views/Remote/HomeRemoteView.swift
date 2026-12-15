@@ -43,14 +43,7 @@ struct HomeRemoteView: View {
     }
 
     private var showcasedWorkspaces: [CloudWorkspaceRecord] {
-        if !liveWorkspaces.isEmpty {
-            let live = Array(liveWorkspaces.prefix(2))
-            if live.count < 2, let savedNext = workspaces.first(where: { ws in !live.contains(where: { $0.id == ws.id }) }) {
-                return live + [savedNext]
-            }
-            return live
-        }
-        return Array(workspaces.prefix(2))
+        liveWorkspaces
     }
 
     private var primaryWorker: CloudWorkerRecord? {
@@ -317,65 +310,63 @@ struct HomeRemoteView: View {
     // MARK: - 2. Hero Greeting & Antigravity Status
 
     private var greetingAndStatusBlock: some View {
-        TimelineView(.periodic(from: .now, by: 10)) { context in
-            let worker = primaryWorker
-            let ageSeconds = worker.map { max(0, Int(context.date.timeIntervalSince($0.lastHeartbeatAt))) } ?? 0
-            let workerOnline = worker.map { ($0.status == "online" || $0.status == "busy") && ageSeconds < 120 } ?? false
-            let agConnected = activeAntigravity?.authStatus == .connected
+        let worker = primaryWorker
+        let ageSeconds = worker.map { max(0, Int(Date().timeIntervalSince($0.lastHeartbeatAt))) } ?? 0
+        let workerOnline = worker.map { ($0.status == "online" || $0.status == "busy") && ageSeconds < 120 } ?? false
+        let agConnected = activeAntigravity?.authStatus == .connected
 
-            let dotColor: Color = {
-                if workerOnline && agConnected { return Color(red: 0.22, green: 0.84, blue: 0.48) }
-                if workerOnline || agConnected { return AppTheme.mutedGold }
-                return AppTheme.vermilionRed
-            }()
+        let dotColor: Color = {
+            if workerOnline && agConnected { return Color(red: 0.22, green: 0.84, blue: 0.48) }
+            if workerOnline || agConnected { return AppTheme.mutedGold }
+            return AppTheme.vermilionRed
+        }()
 
-            let statusText: String = {
-                if workerOnline && agConnected {
-                    return "Your Antigravity is ready ✨"
-                }
-                if workerOnline, let worker {
-                    return "Host \(worker.name) online · Link Antigravity"
-                }
-                if worker != nil {
-                    return "Windows host offline — tap to check"
-                }
-                return "Waiting for Windows host connection"
-            }()
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(timeOfDayGreeting)
-                    .font(AppTheme.editorialFont(size: 19, weight: .medium))
-                    .foregroundStyle(AppTheme.champagneGold)
-                    .shadow(color: colorScheme == .dark ? Color.black.opacity(0.45) : .clear, radius: 4, x: 0, y: 1)
-
-                HStack(spacing: 8) {
-                    Text(developerDisplayName)
-                        .font(AppTheme.editorialFont(size: 35, weight: .bold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .shadow(color: colorScheme == .dark ? Color.black.opacity(0.50) : .clear, radius: 6, x: 0, y: 2)
-                        .lineLimit(1)
-                    SakuraBlossomMark(size: 26)
-                        .shadow(color: AppTheme.sakuraPink.opacity(0.45), radius: 6, x: 0, y: 0)
-                }
-
-                Button {
-                    isShowingHostDetails = true
-                } label: {
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(dotColor)
-                            .frame(width: 8, height: 8)
-                            .shadow(color: dotColor.opacity(0.6), radius: 4, x: 0, y: 0)
-                        Text(statusText)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(AppTheme.textPrimary.opacity(0.92))
-                    }
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 3)
+        let statusText: String = {
+            if workerOnline && agConnected {
+                return "Your Antigravity is ready ✨"
             }
-            .padding(.top, 10)
+            if workerOnline, let worker {
+                return "Host \(worker.name) online · Link Antigravity"
+            }
+            if worker != nil {
+                return "Windows host offline — tap to check"
+            }
+            return "Waiting for Windows host connection"
+        }()
+
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(timeOfDayGreeting)
+                .font(AppTheme.editorialFont(size: 19, weight: .medium))
+                .foregroundStyle(AppTheme.champagneGold)
+                .shadow(color: colorScheme == .dark ? Color.black.opacity(0.45) : .clear, radius: 4, x: 0, y: 1)
+
+            HStack(spacing: 8) {
+                Text(developerDisplayName)
+                    .font(AppTheme.editorialFont(size: 35, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .shadow(color: colorScheme == .dark ? Color.black.opacity(0.50) : .clear, radius: 6, x: 0, y: 2)
+                    .lineLimit(1)
+                SakuraBlossomMark(size: 26)
+                    .shadow(color: AppTheme.sakuraPink.opacity(0.45), radius: 6, x: 0, y: 0)
+            }
+
+            Button {
+                isShowingHostDetails = true
+            } label: {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: dotColor.opacity(0.6), radius: 4, x: 0, y: 0)
+                    Text(statusText)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary.opacity(0.92))
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 3)
         }
+        .padding(.top, 10)
     }
 
     // MARK: - 3. Live Projects Section (1:1 Stacked Scenic Dark Glass Cards)
@@ -438,8 +429,8 @@ struct HomeRemoteView: View {
                 }
             } else {
                 VStack(spacing: 10) {
-                    ForEach(Array(displayCards.enumerated()), id: \.element.id) { index, ws in
-                        liveProjectScenicCard(ws, useGitHubMark: index > 0 && !ws.isEffectivelyLiveOpen)
+                    ForEach(Array(displayCards.prefix(3).enumerated()), id: \.element.id) { index, ws in
+                        liveProjectScenicCard(ws, useGitHubMark: index > 0 && ws.repositoryID != nil)
                     }
                 }
             }
@@ -873,12 +864,17 @@ struct HomeRemoteView: View {
 
     private var recentActivityItems: [HomeActivityRow] {
         var rows: [HomeActivityRow] = []
+        var seenKeys = Set<String>()
+        var approvalTaskIDs = Set<UUID>()
 
         for req in environment.remoteControlStore.pendingPermissions.prefix(3) {
+            approvalTaskIDs.insert(req.taskID)
+            let subtitle = "\(req.projectName ?? "Workspace") · \(req.actionTitle)"
+            guard seenKeys.insert("perm:\(subtitle.lowercased())").inserted else { continue }
             rows.append(HomeActivityRow(
                 id: "perm-\(req.id.uuidString)",
                 title: "Approval required",
-                subtitle: "\(req.projectName ?? "Workspace") · \(req.actionTitle)",
+                subtitle: subtitle,
                 timestamp: req.createdAt,
                 symbol: "clock.fill",
                 tint: AppTheme.mutedGold,
@@ -887,6 +883,9 @@ struct HomeRemoteView: View {
         }
 
         for task in tasks.prefix(6) {
+            if task.status == .waitingPermission && approvalTaskIDs.contains(task.id) {
+                continue
+            }
             let title: String
             let symbol: String
             let tint: Color
@@ -908,10 +907,12 @@ struct HomeRemoteView: View {
                 symbol = "bolt.circle.fill"
                 tint = Color(red: 0.56, green: 0.36, blue: 0.96)
             }
+            let subtitle = "#\(task.displayNumber) · \(task.repositoryName) — \(task.title)"
+            guard seenKeys.insert("task:\(task.id.uuidString)").inserted else { continue }
             rows.append(HomeActivityRow(
                 id: "task-\(task.id.uuidString)",
                 title: title,
-                subtitle: "#\(task.displayNumber) · \(task.repositoryName) — \(task.title)",
+                subtitle: subtitle,
                 timestamp: task.updatedAt,
                 symbol: symbol,
                 tint: tint,
@@ -921,10 +922,12 @@ struct HomeRemoteView: View {
 
         for ws in workspaces {
             if let evt = ws.recentFileEvents?.first {
+                let subtitle = "\(ws.displayName) · \(evt.filePath)"
+                guard seenKeys.insert("file:\(subtitle.lowercased())").inserted else { continue }
                 rows.append(HomeActivityRow(
                     id: "file-\(ws.id.uuidString)-\(evt.id)",
                     title: "Workspace updated",
-                    subtitle: "\(ws.displayName) · \(evt.filePath)",
+                    subtitle: subtitle,
                     timestamp: evt.parsedDate ?? ws.lastActiveAt,
                     symbol: "doc.text.fill",
                     tint: AppTheme.fujiBlue,

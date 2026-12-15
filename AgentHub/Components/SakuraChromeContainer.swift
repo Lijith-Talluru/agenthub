@@ -185,54 +185,36 @@ struct SeigaihaGoldCorners: View {
     }
 }
 
-/// Delicate falling Sakura petals that animate smoothly only when Reduce Motion is disabled.
+/// Static lightweight Sakura petals composited via drawingGroup for crisp 60/120fps scrolling.
 struct DriftingSakuraPetalsView: View {
     var petalCount: Int = 8
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct PetalSeed: Identifiable {
         let id: Int
         let xFraction: Double
         let yBase: Double
         let size: CGFloat
-        let driftAmp: Double
-        let speed: Double
         let rotationBase: Double
         let opacity: Double
     }
 
     private let seeds: [PetalSeed] = [
-        .init(id: 0, xFraction: 0.14, yBase: 0.12, size: 7.5, driftAmp: 14, speed: 0.22, rotationBase: -24, opacity: 0.65),
-        .init(id: 1, xFraction: 0.28, yBase: 0.24, size: 6.0, driftAmp: 10, speed: 0.18, rotationBase: 18, opacity: 0.55),
-        .init(id: 2, xFraction: 0.48, yBase: 0.08, size: 8.0, driftAmp: 18, speed: 0.25, rotationBase: -35, opacity: 0.60),
-        .init(id: 3, xFraction: 0.67, yBase: 0.19, size: 6.5, driftAmp: 12, speed: 0.16, rotationBase: 28, opacity: 0.50),
-        .init(id: 4, xFraction: 0.86, yBase: 0.34, size: 7.0, driftAmp: 11, speed: 0.21, rotationBase: -16, opacity: 0.52),
-        .init(id: 5, xFraction: 0.72, yBase: 0.74, size: 6.5, driftAmp: 12, speed: 0.15, rotationBase: 38, opacity: 0.48),
-        .init(id: 6, xFraction: 0.22, yBase: 0.80, size: 5.8, driftAmp: 9, speed: 0.19, rotationBase: -22, opacity: 0.45),
-        .init(id: 7, xFraction: 0.54, yBase: 0.85, size: 7.2, driftAmp: 15, speed: 0.17, rotationBase: 14, opacity: 0.48)
+        .init(id: 0, xFraction: 0.14, yBase: 0.12, size: 7.5, rotationBase: -24, opacity: 0.65),
+        .init(id: 1, xFraction: 0.28, yBase: 0.24, size: 6.0, rotationBase: 18, opacity: 0.55),
+        .init(id: 2, xFraction: 0.48, yBase: 0.08, size: 8.0, rotationBase: -35, opacity: 0.60),
+        .init(id: 3, xFraction: 0.67, yBase: 0.19, size: 6.5, rotationBase: 28, opacity: 0.50),
+        .init(id: 4, xFraction: 0.86, yBase: 0.34, size: 7.0, rotationBase: -16, opacity: 0.52),
+        .init(id: 5, xFraction: 0.72, yBase: 0.74, size: 6.5, rotationBase: 38, opacity: 0.48),
+        .init(id: 6, xFraction: 0.22, yBase: 0.80, size: 5.8, rotationBase: -22, opacity: 0.45),
+        .init(id: 7, xFraction: 0.54, yBase: 0.85, size: 7.2, rotationBase: 14, opacity: 0.48)
     ]
 
     var body: some View {
-        if reduceMotion {
-            petalLayer(elapsed: 0)
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
-                let elapsed = context.date.timeIntervalSinceReferenceDate
-                petalLayer(elapsed: elapsed)
-            }
-        }
-    }
-
-    private func petalLayer(elapsed: TimeInterval) -> some View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
             ZStack {
                 ForEach(seeds.prefix(petalCount)) { seed in
-                    let dx = reduceMotion ? 0 : sin(elapsed * seed.speed * 2.2 + Double(seed.id)) * seed.driftAmp
-                    let dy = reduceMotion ? 0 : cos(elapsed * seed.speed * 1.4 + Double(seed.id)) * 8
-                    let rot = reduceMotion ? seed.rotationBase : seed.rotationBase + sin(elapsed * seed.speed + Double(seed.id)) * 18
-
                     Ellipse()
                         .fill(
                             LinearGradient(
@@ -242,15 +224,16 @@ struct DriftingSakuraPetalsView: View {
                             )
                         )
                         .frame(width: seed.size, height: seed.size * 0.56)
-                        .rotationEffect(.degrees(rot))
+                        .rotationEffect(.degrees(seed.rotationBase))
                         .opacity(seed.opacity)
                         .position(
-                            x: w * seed.xFraction + dx,
-                            y: h * seed.yBase + dy
+                            x: w * seed.xFraction,
+                            y: h * seed.yBase
                         )
                 }
             }
         }
+        .drawingGroup(opaque: false)
         .allowsHitTesting(false)
     }
 }
@@ -299,6 +282,7 @@ struct SakuraTopLandscape: View {
         }
         .frame(height: height)
         .clipped()
+        .drawingGroup(opaque: false)
         .allowsHitTesting(false)
     }
 }
@@ -451,12 +435,17 @@ struct ArchDockShape: Shape {
     }
 }
 
+struct DockEmblemCenterKey: PreferenceKey {
+    static var defaultValue: CGPoint? = nil
+    static func reduce(value: inout CGPoint?, nextValue: () -> CGPoint?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct SakuraCurvedDockBar: View {
     @Binding var selectedTab: RootTab
     let pendingApprovalsCount: Int
     let isRecordingVoice: Bool
-    var sakuraNamespace: Namespace.ID
-    var sharedFlowerID: String = "sparkflow.shared.sakura"
     var showCenterFlower: Bool = true
     var landingBurstTrigger: Int = 0
     let onCenterCommandTap: () -> Void
@@ -556,14 +545,22 @@ struct SakuraCurvedDockBar: View {
                         )
                         .shadow(color: AppTheme.mutedGold.opacity(0.36), radius: 10, x: 0, y: 2)
 
-                    if showCenterFlower {
-                        SakuraBlossomMark(size: 32)
-                            .shadow(color: AppTheme.sakuraPink.opacity(0.42), radius: 6, x: 0, y: 0)
-                            .matchedGeometryEffect(id: sharedFlowerID, in: sakuraNamespace)
-                    } else {
-                        Color.clear
-                            .frame(width: 32, height: 32)
+                    ZStack {
+                        if showCenterFlower {
+                            SakuraBlossomMark(size: 32)
+                                .shadow(color: AppTheme.sakuraPink.opacity(0.42), radius: 6, x: 0, y: 0)
+                        }
                     }
+                    .frame(width: 32, height: 32)
+                    .background(
+                        GeometryReader { geo in
+                            let frame = geo.frame(in: .named("SparkFlowLaunchRoot"))
+                            Color.clear.preference(
+                                key: DockEmblemCenterKey.self,
+                                value: CGPoint(x: frame.midX, y: frame.midY)
+                            )
+                        }
+                    )
                 }
             }
             .buttonStyle(.plain)

@@ -571,9 +571,15 @@ export async function discoverLocalWorkspaces(
   const liveConvMap = liveConversationSessions instanceof Map ? liveConversationSessions : new Map();
 
   const registerPath = async (candidatePath) => {
-    const candidate = path.resolve(candidatePath);
+    let candidate = path.resolve(candidatePath);
+    if (!fs.existsSync(candidate)) return;
+    try {
+      candidate = fs.realpathSync.native(candidate);
+    } catch {
+      // keep resolved path if native realpath is unavailable
+    }
     const key = candidate.toLowerCase();
-    if (seenPaths.has(key) || !fs.existsSync(candidate)) return;
+    if (seenPaths.has(key)) return;
     seenPaths.add(key);
     const ideEntry = openMap.get(key);
     const acpSessionIds = activeSessionsByWorkspace.get(key) || [];

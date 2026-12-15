@@ -33,7 +33,6 @@ struct AgentHubApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("sparkflow.appearance.mode.v2") private var appearanceModeRaw: String = SparkAppearanceMode.indigoDark.rawValue
-    @Namespace private var sakuraNamespace
 
     @State private var environment = AppEnvironment()
     @State private var hasCompletedLaunchAnimation = false
@@ -41,9 +40,8 @@ struct AgentHubApp: App {
     @State private var isFlowerDocked = false
     @State private var dockOpacity: Double = 0.0
     @State private var landingBurstTrigger: Int = 0
+    @State private var dockMedallionCenter: CGPoint?
     @State private var launchTask: Task<Void, Never>?
-
-    private let sharedFlowerID = "sparkflow.shared.sakura"
 
     private var appearanceMode: SparkAppearanceMode {
         SparkAppearanceMode(rawValue: appearanceModeRaw) ?? .indigoDark
@@ -58,7 +56,6 @@ struct AgentHubApp: App {
                     } else {
                         RootTabView(
                             environment: environment,
-                            sakuraNamespace: sakuraNamespace,
                             showDockFlower: isFlowerDocked || hasCompletedLaunchAnimation,
                             dockOpacity: hasCompletedLaunchAnimation ? 1.0 : dockOpacity,
                             landingBurstTrigger: landingBurstTrigger
@@ -70,16 +67,21 @@ struct AgentHubApp: App {
 
                 if !hasCompletedLaunchAnimation {
                     SplashView(
-                        sakuraNamespace: sakuraNamespace,
-                        sharedFlowerID: sharedFlowerID,
                         phase: launchPhase,
                         isFlowerDocked: isFlowerDocked,
+                        dockTargetPoint: dockMedallionCenter,
                         onSkip: {
                             skipLaunchChoreography()
                         }
                     )
                     .zIndex(2)
                     .allowsHitTesting(launchPhase != .traveling && launchPhase != .landed)
+                }
+            }
+            .coordinateSpace(name: "SparkFlowLaunchRoot")
+            .onPreferenceChange(DockEmblemCenterKey.self) { point in
+                if let point {
+                    dockMedallionCenter = point
                 }
             }
             .onAppear {
@@ -111,7 +113,7 @@ struct AgentHubApp: App {
                 await environment.connectRealtime()
 
                 while !Task.isCancelled && environment.isLiveSupabaseActive {
-                    try? await Task.sleep(for: .seconds(12))
+                    try? await Task.sleep(for: .seconds(30))
                     if Task.isCancelled || !environment.isLiveSupabaseActive { break }
                     if scenePhase == .active {
                         await environment.reloadActiveWorkspaceData()
@@ -132,53 +134,51 @@ struct AgentHubApp: App {
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeInOut(duration: 0.35)) {
                     launchPhase = .traveling
-                    if environment.isLiveSupabaseActive {
-                        isFlowerDocked = true
-                    }
                     dockOpacity = 1.0
                 }
                 try? await Task.sleep(for: .milliseconds(360))
                 guard !Task.isCancelled else { return }
+                if environment.isLiveSupabaseActive {
+                    isFlowerDocked = true
+                }
                 launchPhase = .landed
                 hasCompletedLaunchAnimation = true
                 return
             }
 
-            // Phase 1: Initial center loading hold & gentle float
-            try? await Task.sleep(for: .milliseconds(620))
+            // Phase 1: Initial loading hold with gentle float & glowing gold halo
+            try? await Task.sleep(for: .milliseconds(650))
             guard !Task.isCancelled else { return }
 
-            // Phase 2: Flower lift + brightening gold ring + ambient petals
-            withAnimation(.easeInOut(duration: 0.48)) {
+            // Phase 2: Gentle flower lift + brighter gold halo + orbit petals
+            withAnimation(.easeInOut(duration: 0.50)) {
                 launchPhase = .lifting
             }
-            try? await Task.sleep(for: .milliseconds(460))
+            try? await Task.sleep(for: .milliseconds(480))
             guard !Task.isCancelled else { return }
 
-            // Phase 3: Graceful 360-degree spin + subtle scale
+            // Phase 3: Smooth 360-degree spin + subtle scale swell
             withAnimation(.easeInOut(duration: 0.72)) {
                 launchPhase = .spinning
             }
             try? await Task.sleep(for: .milliseconds(720))
             guard !Task.isCancelled else { return }
 
-            // Phase 4: Shared-element flight to exact center of bottom navigation dock
-            withAnimation(.spring(response: 0.74, dampingFraction: 0.85, blendDuration: 0.14)) {
+            // Phase 4: Continuous spring flight directly to measured dock medallion coordinate + fade dock in
+            withAnimation(.spring(response: 0.74, dampingFraction: 0.86, blendDuration: 0.12)) {
                 launchPhase = .traveling
-                if environment.isLiveSupabaseActive {
-                    isFlowerDocked = true
-                }
                 dockOpacity = 1.0
             }
-            try? await Task.sleep(for: .milliseconds(620))
+            try? await Task.sleep(for: .milliseconds(720))
             guard !Task.isCancelled else { return }
 
-            // Phase 5 & 6: Dock landing ripple + tiny petal burst, then settle stationary
+            // Phase 5 & 6: Hand off seamlessly at exact resting coordinate + golden ripple & petal burst
             launchPhase = .landed
             if environment.isLiveSupabaseActive {
+                isFlowerDocked = true
                 landingBurstTrigger += 1
             }
-            try? await Task.sleep(for: .milliseconds(320))
+            try? await Task.sleep(for: .milliseconds(240))
             guard !Task.isCancelled else { return }
 
             hasCompletedLaunchAnimation = true
@@ -189,18 +189,18 @@ struct AgentHubApp: App {
     private func skipLaunchChoreography() {
         launchTask?.cancel()
         launchTask = nil
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.28) : .spring(response: 0.56, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.25) : .spring(response: 0.52, dampingFraction: 0.86)) {
             launchPhase = .traveling
-            if environment.isLiveSupabaseActive {
-                isFlowerDocked = true
-            }
             dockOpacity = 1.0
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(380))
+            try? await Task.sleep(for: .milliseconds(480))
             launchPhase = .landed
-            if environment.isLiveSupabaseActive && !reduceMotion {
-                landingBurstTrigger += 1
+            if environment.isLiveSupabaseActive {
+                isFlowerDocked = true
+                if !reduceMotion {
+                    landingBurstTrigger += 1
+                }
             }
             hasCompletedLaunchAnimation = true
         }

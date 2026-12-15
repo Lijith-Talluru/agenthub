@@ -2,49 +2,37 @@ import SwiftUI
 
 struct RootTabView: View {
     @Bindable var environment: AppEnvironment
-    var sakuraNamespace: Namespace.ID
     var showDockFlower: Bool = true
     var dockOpacity: Double = 1.0
     var landingBurstTrigger: Int = 0
     @State private var isShowingQuickPrompt = false
 
     var body: some View {
-        ZStack {
-            NavigationStack {
-                HomeRemoteView(environment: environment)
+        Group {
+            switch environment.selectedTab {
+            case .home:
+                NavigationStack {
+                    HomeRemoteView(environment: environment)
+                }
+            case .projects:
+                NavigationStack {
+                    LiveProjectsView(environment: environment)
+                }
+            case .voice:
+                NavigationStack {
+                    VoiceCommandView(environment: environment)
+                }
+            case .settings:
+                NavigationStack {
+                    SettingsView(viewModel: SettingsViewModel(environment: environment))
+                }
             }
-            .opacity(environment.selectedTab == .home ? 1 : 0)
-            .allowsHitTesting(environment.selectedTab == .home)
-            .accessibilityHidden(environment.selectedTab != .home)
-
-            NavigationStack {
-                LiveProjectsView(environment: environment)
-            }
-            .opacity(environment.selectedTab == .projects ? 1 : 0)
-            .allowsHitTesting(environment.selectedTab == .projects)
-            .accessibilityHidden(environment.selectedTab != .projects)
-
-            NavigationStack {
-                VoiceCommandView(environment: environment)
-            }
-            .opacity(environment.selectedTab == .voice ? 1 : 0)
-            .allowsHitTesting(environment.selectedTab == .voice)
-            .accessibilityHidden(environment.selectedTab != .voice)
-
-            NavigationStack {
-                SettingsView(viewModel: SettingsViewModel(environment: environment))
-            }
-            .opacity(environment.selectedTab == .settings ? 1 : 0)
-            .allowsHitTesting(environment.selectedTab == .settings)
-            .accessibilityHidden(environment.selectedTab != .settings)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SakuraCurvedDockBar(
                 selectedTab: $environment.selectedTab,
                 pendingApprovalsCount: environment.remoteControlStore.pendingPermissionsCount,
                 isRecordingVoice: false,
-                sakuraNamespace: sakuraNamespace,
-                sharedFlowerID: "sparkflow.shared.sakura",
                 showCenterFlower: showDockFlower,
                 landingBurstTrigger: landingBurstTrigger,
                 onCenterCommandTap: {

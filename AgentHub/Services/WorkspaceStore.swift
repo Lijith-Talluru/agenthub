@@ -253,7 +253,25 @@ final class WorkspaceStore {
                 URLQueryItem(name: "order", value: "last_seen_at.desc")
             ]
         )
-        cloudWorkspaces = (try? await cwFetch) ?? []
+        let rawWorkspaces = (try? await cwFetch) ?? []
+        var dedupedByPath: [String: CloudWorkspaceRecord] = [:]
+        var orderedPaths: [String] = []
+        for ws in rawWorkspaces {
+            let key = ws.workspacePath.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let existing = dedupedByPath[key] {
+                let replaceExisting =
+                    (!existing.isEffectivelyLiveOpen && ws.isEffectivelyLiveOpen)
+                    || (existing.isFocusedWindow != true && ws.isFocusedWindow == true)
+                    || (existing.isEffectivelyLiveOpen == ws.isEffectivelyLiveOpen && ws.lastActiveAt > existing.lastActiveAt)
+                if replaceExisting {
+                    dedupedByPath[key] = ws
+                }
+            } else {
+                orderedPaths.append(key)
+                dedupedByPath[key] = ws
+            }
+        }
+        cloudWorkspaces = orderedPaths.compactMap { dedupedByPath[$0] }
         localCloneRequests = (try? await lcFetch) ?? []
         companionSyncEvents = (try? await csFetch) ?? []
     }

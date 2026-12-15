@@ -23,6 +23,7 @@ final class SpeechPromptService {
     }
 
     func stopRecording() {
+        let hadActiveAudio = isRecording || audioEngine != nil || recognitionRequest != nil || recognitionTask != nil
         audioEngine?.stop()
         audioEngine?.inputNode.removeTap(onBus: 0)
         recognitionRequest?.endAudio()
@@ -31,7 +32,12 @@ final class SpeechPromptService {
         recognitionRequest = nil
         recognitionTask = nil
         isRecording = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+
+        guard hadActiveAudio else { return }
+        // Deactivate AVAudioSession off the main thread to prevent UI unresponsiveness (AVAudioSession_iOS.mm:978)
+        Task.detached(priority: .utility) {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func startRecording(onTranscript: @escaping (String) -> Void) async {
@@ -59,9 +65,12 @@ final class SpeechPromptService {
         }
 
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            // Configure & activate AVAudioSession off the main thread to keep UI fluid
+            try await Task.detached(priority: .userInitiated) {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+                try session.setActive(true, options: .notifyOthersOnDeactivation)
+            }.value
 
             let engine = AVAudioEngine()
             let request = SFSpeechAudioBufferRecognitionRequest()
