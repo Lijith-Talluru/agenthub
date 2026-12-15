@@ -7,8 +7,10 @@ import { createWorkerServer } from "./worker-server.mjs";
 import { executeWorkerTask } from "./run-worker.mjs";
 import { parseAgyLoginStatus, resolveAgyBinary } from "./providers/antigravity-cli-provider.mjs";
 import {
+  collectAgyCliVersion,
   collectAgyUsageTelemetry,
   discoverLocalWorkspaces,
+  inspectAntigravityIdeState,
   resolveDiscoveryRoots,
   WorkspaceActivityWatcher,
 } from "./local-workspace-monitor.mjs";
@@ -204,8 +206,15 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
   const workerRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
   const discoveryRoots = resolveDiscoveryRoots(process.env, { repoRoot: workerRepoRoot });
 
+  const hostStartedAtMs = Date.now();
+  const hostStartedAtIso = new Date(hostStartedAtMs).toISOString();
+  const agyCliVersion = skipAuthCheck ? null : await collectAgyCliVersion().catch(() => null);
   let cachedUsage = { available: false, windows: [], captured_at: null };
   let lastUsageFetchMs = 0;
+  const tunnelToken = process.env.CLOUDFLARE_TUNNEL_TOKEN || process.env.TUNNEL_TOKEN || "";
+  const cloudflaredBin = resolveCloudflaredBinary(process.env);
+  let tunnelConnected = Boolean(process.env.AGENTHUB_WORKER_PUBLIC_URL);
+  let currentPublicTunnelUrl = process.env.AGENTHUB_WORKER_PUBLIC_URL || null;
 
   const worker = createWorkerServer({
     workerName: process.env.AGENTHUB_WORKER_NAME,
@@ -228,17 +237,29 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
       lastUsageFetchMs = Date.now();
       cachedUsage = await collectAgyUsageTelemetry().catch(() => cachedUsage);
     }
+    const ideState = skipAuthCheck ? null : await inspectAntigravityIdeState().catch(() => null);
     const workspaces = await discoverLocalWorkspaces(discoveryRoots, {
       dataDir,
       recentEventsByWorkspace: watcher.recentEvents,
+      ideState,
     }).catch(() => []);
     watcher.syncWatchedPaths(workspaces.map((w) => w.workspace_path));
     return {
       antigravity_identity: antigravityIdentity,
+      reconcile_live_windows: true,
       workspaces,
       capabilities: {
         workspace_root: process.env.AGENTHUB_WORKSPACE_ROOT,
         discovered_workspaces_count: workspaces.length,
+        live_workspaces_count: workspaces.filter((w) => w.is_live_open).length,
+        started_at: hostStartedAtIso,
+        uptime_seconds: Math.max(0, Math.floor((Date.now() - hostStartedAtMs) / 1000)),
+        tunnel_connected: tunnelConnected && Boolean(currentPublicTunnelUrl),
+        tunnel_provider: tunnelToken ? "Cloudflare Named Tunnel" : "Cloudflare Quick Tunnel",
+        agy_cli_version: agyCliVersion,
+        ide_running: Boolean(ideState?.ideRunning),
+        active_window_name: ideState?.activeWindowName || null,
+        active_window_path: ideState?.activeWindowPath || null,
         agy_usage: cachedUsage,
       },
     };
@@ -255,9 +276,6 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
   let tunnelRestartTimer = null;
   let tunnelAttempt = 0;
   let sawRateLimit = false;
-
-  const tunnelToken = process.env.CLOUDFLARE_TUNNEL_TOKEN || process.env.TUNNEL_TOKEN || "";
-  const cloudflaredBin = resolveCloudflaredBinary(process.env);
 
   function launchTunnel() {
     if (stopping || skipTunnel) return;
@@ -313,12 +331,14 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
       if (text.includes("Registered tunnel connection")) {
         tunnelAttempt = 0;
         edgeReady = true;
+        tunnelConnected = true;
         publishQuickUrlIfReady();
       }
       if (!tunnelToken) {
         const discovered = extractTryCloudflareUrl(text);
         if (discovered) {
           pendingQuickUrl = discovered;
+          currentPublicTunnelUrl = discovered;
           publishQuickUrlIfReady();
         }
       }
@@ -331,6 +351,7 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
         tunnelChild = null;
       }
       if (stopping) return;
+      tunnelConnected = false;
       tunnelAttempt += 1;
       const baseDelayMs = Math.min(60000, 3000 * Math.pow(2, Math.min(tunnelAttempt - 1, 4)));
       const delayMs = sawRateLimit ? Math.max(60000, baseDelayMs) : baseDelayMs;
@@ -347,7 +368,7 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
   const heartbeatInterval = setInterval(() => {
     const status = worker.activeTasks.size > 0 ? "busy" : "online";
     worker.sendHeartbeat(status).catch(() => {});
-  }, Number(process.env.AGENTHUB_HEARTBEAT_MS || 25000));
+  }, Number(process.env.AGENTHUB_HEARTBEAT_MS || 12000));
 
   worker.recoverInterruptedTasks().catch((err) => {
     console.error("[sparkflow-win-host] Interrupted task recovery failed:", err);

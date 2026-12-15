@@ -381,8 +381,8 @@ final class AgentHubTests: XCTestCase {
         XCTAssertEqual(terminalLog.entryKind, .terminal)
     }
 
-    func testFourCoreTabsAndRemoteControlModels() throws {
-        XCTAssertEqual(RootTab.allCases, [.home, .permissions, .prompts, .usage])
+    func testFiveCoreTabsAndRemoteControlModels() throws {
+        XCTAssertEqual(RootTab.allCases, [.home, .projects, .tasks, .approvals, .usage])
 
         let permJSON = """
         {
@@ -439,6 +439,12 @@ final class AgentHubTests: XCTestCase {
             "runner": "acp",
             "platform": "win32",
             "node_version": "v26.13.1",
+            "agy_cli_version": "1.5.30",
+            "uptime_seconds": 3665,
+            "tunnel_connected": true,
+            "tunnel_provider": "cloudflare_quick_tunnel",
+            "ide_running": true,
+            "active_window_name": "antigravity-ios-app",
             "active_tasks": 0,
             "agy_usage": {
               "available": true,
@@ -454,6 +460,9 @@ final class AgentHubTests: XCTestCase {
         let worker = try decoder.decode(CloudWorkerRecord.self, from: workerJSON)
         XCTAssertEqual(worker.name, "win-lichi")
         XCTAssertEqual(worker.capabilities?.runner, "acp")
+        XCTAssertEqual(worker.capabilities?.agyCliVersion, "1.5.30")
+        XCTAssertEqual(worker.capabilities?.formattedUptime, "1h 1m")
+        XCTAssertTrue(worker.isTunnelActive)
         XCTAssertEqual(worker.capabilities?.agyUsage?.windows?.first?.remaining, "88%")
 
         let wsJSON = """
@@ -470,14 +479,19 @@ final class AgentHubTests: XCTestCase {
           "recently_modified_file": "AgentHub/Views/Remote/HomeRemoteView.swift",
           "last_agent_file": "AgentHub/Services/SupabaseServices.swift",
           "last_agent_action": "modified",
-          "active_editor_file": null,
-          "status": "READY",
+          "active_editor_file": "HomeRemoteView.swift",
+          "is_live_open": true,
+          "is_focused_window": true,
+          "live_source": "antigravity_ide",
+          "status": "ACTIVE",
           "last_active_at": "2026-12-15T05:23:08Z"
         }
         """.data(using: .utf8)!
         let ws = try decoder.decode(CloudWorkspaceRecord.self, from: wsJSON)
         XCTAssertNil(ws.repositoryID)
-        XCTAssertNil(ws.activeEditorFile)
+        XCTAssertEqual(ws.activeEditorFile, "HomeRemoteView.swift")
+        XCTAssertTrue(ws.isEffectivelyLiveOpen)
+        XCTAssertEqual(ws.liveStatusLabel, "Focused")
         XCTAssertEqual(ws.displayName, "antigravity-ios-app")
         XCTAssertEqual(ws.lastAgentAction, "modified")
     }

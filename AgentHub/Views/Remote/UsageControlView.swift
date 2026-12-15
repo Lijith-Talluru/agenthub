@@ -8,6 +8,7 @@ struct UsageControlView: View {
     @State private var isShowingProfileManager = false
     @State private var isShowingSettings = false
     @State private var isValidatingAccount = false
+    @State private var isRefreshingUsage = false
     @State private var actionFeedback: String?
 
     private var activeAntigravity: AntigravityAccount? {
@@ -91,10 +92,15 @@ struct UsageControlView: View {
                         Text(activeAntigravity?.label ?? "Google Antigravity")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(AppTheme.textPrimary)
-                        Text(activeAntigravity?.accountIdentity ?? "Authenticate via `agy login --no-browser` on your cloud VM")
+                        Text(activeAntigravity?.accountIdentity ?? "Authenticate via `agy login --no-browser` on your Windows host")
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                             .lineLimit(1)
+                        if let cliVer = primaryWorker?.capabilities?.agyCliVersion {
+                            Text("CLI agy \(cliVer) · Host \(primaryWorker?.name ?? "win-lichi")")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.textMuted)
+                        }
                     }
 
                     Spacer()
@@ -158,53 +164,79 @@ struct UsageControlView: View {
     }
 
     private var googleQuotaSection: some View {
-        SectionCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
+        let lastSync = environment.aiUsageStore.workerUsageCapturedAt ?? latestTelemetryTask?.lastUsageSnapshot?.capturedAt
+        let sourceLabel = primaryWorker?.capabilities?.agyUsage?.source ?? (effectiveQuotaWindows.isEmpty ? "Unavailable" : "agy usage")
+
+        return SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Provider-Reported Quota")
+                    Text("Gemini Models Quota")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(AppTheme.textPrimary)
                     Spacer()
-                    Text(effectiveQuotaWindows.isEmpty ? "Unavailable" : "agy usage")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(effectiveQuotaWindows.isEmpty ? AppTheme.textMuted : AppTheme.sakuraSuccess)
+                    Button(isRefreshingUsage ? "Syncing…" : "Refresh") {
+                        Task {
+                            isRefreshingUsage = true
+                            defer { isRefreshingUsage = false }
+                            await environment.reloadActiveWorkspaceData()
+                        }
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppTheme.mutedVermilion)
+                    .disabled(isRefreshingUsage)
                 }
 
                 if !effectiveQuotaWindows.isEmpty {
                     ForEach(effectiveQuotaWindows) { window in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                        let pctRemaining = parsePercentageValue(window.remaining)
+                        let pctUsed = pctRemaining.map { max(0, min(100, 100 - $0)) }
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
                                 Text(window.window)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.textPrimary)
-                                if let reset = window.resetAt {
-                                    Text("Resets: \(reset)")
+                                Spacer()
+                                Text(window.remaining)
+                                    .font(.subheadline.weight(.bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(AppTheme.inkBlack)
+                                if let pctUsed {
+                                    Text("(\(Int(pctUsed.rounded()))% used)")
                                         .font(.caption2)
                                         .foregroundStyle(AppTheme.textMuted)
                                 }
                             }
-                            Spacer()
-                            Text(window.remaining)
-                                .font(.subheadline.weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(AppTheme.inkBlack)
+                            if let pctRemaining {
+                                ProgressView(value: pctRemaining / 100.0)
+                                    .tint(pctRemaining > 20 ? AppTheme.sakuraSuccess : AppTheme.mutedVermilion)
+                            }
+                            if let reset = window.resetAt {
+                                Text("Resets: \(reset)")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textMuted)
+                            }
                         }
                         .padding(10)
                         .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-
-                    if let capturedAt = environment.aiUsageStore.workerUsageCapturedAt ?? latestTelemetryTask?.lastUsageSnapshot?.capturedAt {
-                        Text("Reported directly by official Antigravity CLI at \(capturedAt)")
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.textMuted)
                     }
                 } else {
                     Text(environment.aiUsageStore.antigravityUsage.rateLimitStatus)
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.textSecondary)
-                    Text("Five-hour and weekly quota figures appear strictly when returned by `agy usage` from your running execution host.")
+                    Text("Five-hour and weekly quota figures appear strictly when returned by `agy usage` from your running Windows execution host.")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textMuted)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Other Providers (Claude / GPT)")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text("Unavailable — Not exposed by the connected Antigravity CLI (`agy usage`) runtime.")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
 
                 if let turn = latestTelemetryTask?.lastUsageSnapshot?.turnUsage, let total = turn.totalTokens {
@@ -218,8 +250,24 @@ struct UsageControlView: View {
                             .foregroundStyle(AppTheme.textPrimary)
                     }
                 }
+
+                HStack {
+                    Text("Source: \(sourceLabel)")
+                    Spacer()
+                    if let lastSync {
+                        Text("Last sync: \(lastSync)")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(AppTheme.textMuted)
             }
         }
+    }
+
+    private func parsePercentageValue(_ raw: String) -> Double? {
+        let cleaned = raw.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(cleaned), value >= 0, value <= 100 else { return nil }
+        return value
     }
 
     private var sparkFlowTaskStatsSection: some View {

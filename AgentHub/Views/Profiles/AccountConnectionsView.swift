@@ -208,8 +208,8 @@ struct AccountConnectionsView: View {
 
             if environment.workspaceStore.githubConnections.isEmpty {
                 SakuraEmptyStateView(
-                    title: "Connect a GitHub account to get started.",
-                    message: "Only repositories accessible to this profile's GitHub connection are synced and shown.",
+                    title: "GitHub Not Connected (Optional)",
+                    message: "Local Windows workspaces run via Antigravity ACP without GitHub. Connect GitHub only if you want remote repo sync, branch push, and pull requests.",
                     actionTitle: "Connect GitHub Account"
                 ) {
                     showConnectGhSheet = true
@@ -345,11 +345,13 @@ struct AccountConnectionsView: View {
                         }
                     }
                 }
-                Section("GitHub Token") {
+                Section("GitHub Credential") {
                     SecureField("github_pat_... or gho_...", text: $ghToken)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Text("Verified live against GitHub API and encrypted per workspace profile.")
+                    Link("Create Fine-Grained Token on GitHub…", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
+                        .font(.caption.weight(.semibold))
+                    Text("Optional: required only for syncing remote GitHub repos, pushing feature branches, or creating PRs. Verified live against GitHub API and encrypted per workspace profile.")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textMuted)
                 }

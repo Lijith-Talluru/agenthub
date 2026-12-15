@@ -13,7 +13,12 @@ import { createCodingProvider } from "../src/providers/index.mjs";
 import { GeminiProvider } from "../src/providers/gemini-provider.mjs";
 import { AntigravitySDKProvider } from "../src/providers/antigravity-sdk-provider.mjs";
 import { AntigravityACPProvider, extractAcpFileActivity } from "../src/providers/antigravity-acp-provider.mjs";
-import { discoverLocalWorkspaces, readVerifiedActiveEditorFile } from "../src/local-workspace-monitor.mjs";
+import {
+  discoverLocalWorkspaces,
+  inspectAntigravityIdeState,
+  parseIdeWindowTitle,
+  readVerifiedActiveEditorFile,
+} from "../src/local-workspace-monitor.mjs";
 import {
   AntigravityCLIProvider,
   buildSanitizedAgyEnv,
@@ -1697,6 +1702,44 @@ test("ACP file activity extraction, non-fake active editor detection, local work
     assert.equal(res.status, "REVIEW_REQUIRED");
     assert.equal(callbacks.some((c) => c.file_activity?.file_path === "index.js"), true);
     assert.equal(callbacks.some((c) => c.cloud_workspace_update?.workspace_path === projectDir), true);
+
+    // Verify Antigravity IDE open-window & active-tab parsing (live vs saved distinction)
+    const parsedWin = parseIdeWindowTitle("sample-project - Antigravity IDE - index.js");
+    assert.equal(parsedWin.projectName, "sample-project");
+    assert.equal(parsedWin.activeTab, "index.js");
+
+    const fakeStorage = path.join(tmpRoot, "storage.json");
+    const folderUri = `file:///${projectDir.replace(/\\/g, "/")}`;
+    await fs.writeFile(
+      fakeStorage,
+      JSON.stringify({
+        windowsState: {
+          lastActiveWindow: { folder: folderUri },
+          openedWindows: [{ folder: folderUri }],
+        },
+      }),
+      "utf8",
+    );
+
+    const openIde = await inspectAntigravityIdeState({
+      storagePaths: [fakeStorage],
+      windowTitlesOverride: ["sample-project - Antigravity IDE - index.js"],
+    });
+    assert.equal(openIde.ideRunning, true);
+    const liveDiscovered = await discoverLocalWorkspaces([tmpRoot], { dataDir: tmpRoot, ideState: openIde });
+    assert.equal(liveDiscovered[0].is_live_open, true);
+    assert.equal(liveDiscovered[0].is_focused_window, true);
+    assert.equal(liveDiscovered[0].active_editor_file, "index.js");
+
+    const closedIde = await inspectAntigravityIdeState({
+      storagePaths: [fakeStorage],
+      windowTitlesOverride: [],
+    });
+    assert.equal(closedIde.ideRunning, false);
+    const savedOnly = await discoverLocalWorkspaces([tmpRoot], { dataDir: tmpRoot, ideState: closedIde });
+    assert.equal(savedOnly.length, 1);
+    assert.equal(savedOnly[0].is_live_open, false);
+    assert.equal(savedOnly[0].active_editor_file, null);
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }

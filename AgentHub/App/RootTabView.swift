@@ -14,21 +14,29 @@ struct RootTabView: View {
             .tag(RootTab.home)
 
             NavigationStack {
+                LiveProjectsView(environment: environment)
+            }
+            .tabItem {
+                Label("Projects", systemImage: "folder.fill")
+            }
+            .tag(RootTab.projects)
+
+            NavigationStack {
+                TasksControlView(environment: environment)
+            }
+            .tabItem {
+                Label("Tasks", systemImage: "checklist")
+            }
+            .tag(RootTab.tasks)
+
+            NavigationStack {
                 PermissionsQueueView(environment: environment)
             }
             .tabItem {
-                Label("Permissions", systemImage: "checkmark.shield.fill")
+                Label("Approvals", systemImage: "checkmark.shield.fill")
             }
             .badge(environment.remoteControlStore.pendingPermissionsCount)
-            .tag(RootTab.permissions)
-
-            NavigationStack {
-                PromptsControlView(environment: environment)
-            }
-            .tabItem {
-                Label("Prompts", systemImage: "text.bubble.fill")
-            }
-            .tag(RootTab.prompts)
+            .tag(RootTab.approvals)
 
             NavigationStack {
                 UsageControlView(environment: environment)

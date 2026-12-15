@@ -76,6 +76,8 @@
 		A11100040000000000000004 /* PermissionsQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100040000000000000004 /* PermissionsQueueView.swift */; };
 		A11100050000000000000005 /* PromptsControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100050000000000000005 /* PromptsControlView.swift */; };
 		A11100060000000000000006 /* UsageControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100060000000000000006 /* UsageControlView.swift */; };
+		A11100070000000000000007 /* LiveProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100070000000000000007 /* LiveProjectsView.swift */; };
+		A11100080000000000000008 /* TasksControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100080000000000000008 /* TasksControlView.swift */; };
 		B6356DF349D81D4C8B066228 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7548101916FAF166CBAF3C54 /* AppTheme.swift */; };
 		CBAC4312760B898645DFFB40 /* TaskStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E224F22E9DA66A0AA42B35C /* TaskStatus.swift */; };
 		C49D54140E16C60048E7080D /* CodingProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 717ED3E5BA8895AEA37F1C4E /* CodingProvider.swift */; };
@@ -193,6 +195,8 @@
 		B11100040000000000000004 /* PermissionsQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/PermissionsQueueView.swift"; sourceTree = "<group>"; };
 		B11100050000000000000005 /* PromptsControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/PromptsControlView.swift"; sourceTree = "<group>"; };
 		B11100060000000000000006 /* UsageControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/UsageControlView.swift"; sourceTree = "<group>"; };
+		B11100070000000000000007 /* LiveProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/LiveProjectsView.swift"; sourceTree = "<group>"; };
+		B11100080000000000000008 /* TasksControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/TasksControlView.swift"; sourceTree = "<group>"; };
 		233E238A98C7418DD80CB39F /* AgentHub.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AgentHub/AgentHub.entitlements"; sourceTree = "<group>"; };
 		4E334DE5F5CC71811DA6D441 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AgentHubWidgets/Info.plist"; sourceTree = "<group>"; };
 		38CFD9F902A446E8F2ACE232 /* AgentHubWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AgentHubWidgets/AgentHubWidgets.entitlements"; sourceTree = "<group>"; };
@@ -317,6 +321,8 @@
 				B11100040000000000000004,
 				B11100050000000000000005,
 				B11100060000000000000006,
+				B11100070000000000000007,
+				B11100080000000000000008,
 				233E238A98C7418DD80CB39F,
 			);
 			name = AgentHub;
@@ -537,6 +543,8 @@
 				A11100040000000000000004 /* PermissionsQueueView.swift in Sources */,
 				A11100050000000000000005 /* PromptsControlView.swift in Sources */,
 				A11100060000000000000006 /* UsageControlView.swift in Sources */,
+				A11100070000000000000007 /* LiveProjectsView.swift in Sources */,
+				A11100080000000000000008 /* TasksControlView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -3,8 +3,9 @@ import Observation
 
 enum RootTab: CaseIterable, Hashable {
     case home
-    case permissions
-    case prompts
+    case projects
+    case tasks
+    case approvals
     case usage
 }
 
@@ -484,7 +485,7 @@ final class AppEnvironment {
 
     func openTask(_ taskID: UUID) {
         selectedTaskIDForNavigation = taskID
-        selectedTab = .home
+        selectedTab = .tasks
     }
 
     func handleDeepLink(_ url: URL) {
@@ -495,7 +496,7 @@ final class AppEnvironment {
         case .task(let id):
             openTask(id)
         case .approval, .pendingApprovals:
-            selectedTab = .permissions
+            selectedTab = .approvals
         case .aiUsage, .providerManagement, .budgetSettings, .settings:
             selectedTab = .usage
         default:

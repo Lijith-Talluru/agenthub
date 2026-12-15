@@ -154,6 +154,7 @@ export function createWorkerServer({
           status,
           endpoint_url: currentEndpointUrl,
           antigravity_identity: extras?.antigravity_identity ?? undefined,
+          reconcile_live_windows: Boolean(extras?.reconcile_live_windows),
           workspaces: Array.isArray(extras?.workspaces) ? extras.workspaces : undefined,
           capabilities: {
             providers: ["AntigravitySDKProvider", "GeminiProvider"],

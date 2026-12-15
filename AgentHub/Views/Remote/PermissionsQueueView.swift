@@ -31,7 +31,7 @@ struct PermissionsQueueView: View {
                 await store.refresh(profileID: environment.workspaceStore.activeProfile?.id)
             }
         }
-        .navigationTitle("Permissions")
+        .navigationTitle("Approvals")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await store.refresh(profileID: environment.workspaceStore.activeProfile?.id)

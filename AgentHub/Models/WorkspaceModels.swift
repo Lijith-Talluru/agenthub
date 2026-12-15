@@ -212,6 +212,15 @@ struct CloudWorkerCapabilities: Hashable, Codable, Sendable {
     let nodeVersion: String?
     let workspaceRoot: String?
     let discoveredWorkspacesCount: Int?
+    let liveWorkspacesCount: Int?
+    let agyCliVersion: String?
+    let startedAt: String?
+    let uptimeSeconds: Int?
+    let tunnelConnected: Bool?
+    let tunnelProvider: String?
+    let ideRunning: Bool?
+    let activeWindowName: String?
+    let activeWindowPath: String?
     let agyUsage: CloudWorkerAgyUsage?
 
     enum CodingKeys: String, CodingKey {
@@ -220,7 +229,27 @@ struct CloudWorkerCapabilities: Hashable, Codable, Sendable {
         case nodeVersion = "node_version"
         case workspaceRoot = "workspace_root"
         case discoveredWorkspacesCount = "discovered_workspaces_count"
+        case liveWorkspacesCount = "live_workspaces_count"
+        case agyCliVersion = "agy_cli_version"
+        case startedAt = "started_at"
+        case uptimeSeconds = "uptime_seconds"
+        case tunnelConnected = "tunnel_connected"
+        case tunnelProvider = "tunnel_provider"
+        case ideRunning = "ide_running"
+        case activeWindowName = "active_window_name"
+        case activeWindowPath = "active_window_path"
         case agyUsage = "agy_usage"
+    }
+
+    var formattedUptime: String {
+        guard let seconds = uptimeSeconds, seconds >= 0 else { return "Unavailable" }
+        let days = seconds / 86400
+        let hours = (seconds % 86400) / 3600
+        let minutes = (seconds % 3600) / 60
+        if days > 0 { return "\(days)d \(hours)h" }
+        if hours > 0 { return "\(hours)h \(minutes)m" }
+        if minutes > 0 { return "\(minutes)m \(seconds % 60)s" }
+        return "\(seconds)s"
     }
 }
 
@@ -242,6 +271,14 @@ struct CloudWorkerRecord: Identifiable, Hashable, Codable, Sendable {
 
     var isRecentlyReachable: Bool {
         (status == "online" || status == "busy") && Date().timeIntervalSince(lastHeartbeatAt) < 120
+    }
+
+    var isTunnelActive: Bool {
+        if let connected = capabilities?.tunnelConnected {
+            return connected
+        }
+        guard let url = endpointURL?.lowercased() else { return false }
+        return url.hasPrefix("https://")
     }
 }
 
@@ -288,6 +325,10 @@ struct CloudWorkspaceRecord: Identifiable, Hashable, Codable, Sendable {
     let previewURL: String?
     let lastSyncedSHA: String?
     let status: String
+    let isLiveOpen: Bool?
+    let isFocusedWindow: Bool?
+    let liveSource: String?
+    let closedAt: Date?
     let lastActiveAt: Date
 
     enum CodingKeys: String, CodingKey {
@@ -311,7 +352,24 @@ struct CloudWorkspaceRecord: Identifiable, Hashable, Codable, Sendable {
         case activeEditorFile = "active_editor_file"
         case previewURL = "preview_url"
         case lastSyncedSHA = "last_synced_sha"
+        case isLiveOpen = "is_live_open"
+        case isFocusedWindow = "is_focused_window"
+        case liveSource = "live_source"
+        case closedAt = "closed_at"
         case lastActiveAt = "last_active_at"
+    }
+
+    var isEffectivelyLiveOpen: Bool {
+        if let isLiveOpen {
+            return isLiveOpen
+        }
+        return status.uppercased() == "ACTIVE"
+    }
+
+    var liveStatusLabel: String {
+        if isFocusedWindow == true { return "Focused" }
+        if isEffectivelyLiveOpen { return "Open" }
+        return "Saved"
     }
 
     var displayName: String {

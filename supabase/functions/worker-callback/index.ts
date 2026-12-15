@@ -48,18 +48,28 @@ Deno.serve(async (req: Request) => {
     ).select("id").maybeSingle();
 
     const agyIdentity = typeof hb.antigravity_identity === "string" ? hb.antigravity_identity.trim() : "";
-    if (agyIdentity && Array.isArray(hb.workspaces) && hb.workspaces.length > 0) {
+    if (agyIdentity && Array.isArray(hb.workspaces)) {
       const { data: ownerAccounts } = await sbHb
         .from("antigravity_accounts")
         .select("user_id, workspace_profile_id")
         .eq("auth_mode", "agy_cli_session")
         .eq("account_identity", agyIdentity);
 
+      const seenUsers = new Set<string>();
+      const liveOpenPaths = new Set(
+        (hb.workspaces as Array<Record<string, unknown>>)
+          .filter((w) => Boolean(w.is_live_open) && w.workspace_path)
+          .map((w) => String(w.workspace_path).trim().toLowerCase()),
+      );
+
       for (const acct of ownerAccounts ?? []) {
+        const uid = String(acct.user_id);
+        const nowIso = new Date().toISOString();
+
         for (const ws of hb.workspaces as Array<Record<string, unknown>>) {
           const wsPath = String(ws.workspace_path ?? "").trim();
           if (!wsPath) continue;
-          const nowIso = new Date().toISOString();
+          const isLiveOpen = Boolean(ws.is_live_open ?? false);
           const patch: Record<string, unknown> = {
             user_id: acct.user_id,
             workspace_profile_id: acct.workspace_profile_id ?? null,
@@ -78,15 +88,44 @@ Deno.serve(async (req: Request) => {
             recently_modified_at: ws.recently_modified_at ? String(ws.recently_modified_at) : null,
             active_editor_file: ws.active_editor_file ? String(ws.active_editor_file) : null,
             preview_url: ws.preview_url ? String(ws.preview_url) : null,
-            status: String(ws.status ?? "READY"),
+            is_live_open: isLiveOpen,
+            is_focused_window: Boolean(ws.is_focused_window ?? false),
+            live_source: ws.live_source ? String(ws.live_source) : null,
+            status: String(ws.status ?? (isLiveOpen ? "RUNNING" : "READY")),
             last_active_at: ws.last_active_at ? String(ws.last_active_at) : nowIso,
           };
+          if (isLiveOpen) {
+            patch.closed_at = null;
+          }
           if (ws.last_agent_file) {
             patch.last_agent_file = String(ws.last_agent_file);
             patch.last_agent_action = ws.last_agent_action ? String(ws.last_agent_action) : "modified";
             patch.last_agent_at = ws.last_agent_at ? String(ws.last_agent_at) : nowIso;
           }
           await sbHb.from("cloud_workspaces").upsert(patch, { onConflict: "user_id,workspace_path" });
+        }
+
+        if (hb.reconcile_live_windows === true && !seenUsers.has(uid)) {
+          seenUsers.add(uid);
+          const { data: currentlyLive } = await sbHb
+            .from("cloud_workspaces")
+            .select("id, workspace_path")
+            .eq("user_id", uid)
+            .eq("is_live_open", true);
+          for (const row of currentlyLive ?? []) {
+            if (!liveOpenPaths.has(String(row.workspace_path ?? "").trim().toLowerCase())) {
+              await sbHb
+                .from("cloud_workspaces")
+                .update({
+                  is_live_open: false,
+                  is_focused_window: false,
+                  live_source: null,
+                  closed_at: nowIso,
+                  status: "IDLE",
+                })
+                .eq("id", row.id);
+            }
+          }
         }
       }
     }

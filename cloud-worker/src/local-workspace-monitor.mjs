@@ -76,6 +76,133 @@ async function findMostRecentFile(dirPath, depth = 0, state = { bestPath: null, 
   return state;
 }
 
+export function decodeFolderUriToPath(folderUri) {
+  if (!folderUri || typeof folderUri !== "string") return null;
+  if (!folderUri.startsWith("file://")) return path.resolve(folderUri);
+  try {
+    const parsed = new URL(folderUri);
+    let p = decodeURIComponent(parsed.pathname);
+    if (process.platform === "win32" && /^\/[a-zA-Z]:/.test(p)) {
+      p = p.slice(1);
+    }
+    return path.resolve(p);
+  } catch {
+    return null;
+  }
+}
+
+export function parseIdeWindowTitle(title) {
+  const clean = String(title || "").trim();
+  if (!clean) return { projectName: null, activeTab: null };
+  // Antigravity IDE uses "<workspace> - Antigravity IDE - <activeFile>" or "<activeFile> - <workspace> - Antigravity IDE"
+  const parts = clean.split(" - ").map((p) => p.trim()).filter(Boolean);
+  const ideIdx = parts.findIndex((p) => /^antigravity(\s+ide)?$/i.test(p));
+  if (ideIdx === 1 && parts.length >= 3) {
+    return { projectName: parts[0], activeTab: parts.slice(2).join(" - ") };
+  }
+  if (ideIdx === 1 && parts.length === 2) {
+    return { projectName: parts[0], activeTab: null };
+  }
+  if (ideIdx === 2 && parts.length >= 3) {
+    return { projectName: parts[1], activeTab: parts[0] };
+  }
+  return { projectName: parts[0] || null, activeTab: null };
+}
+
+async function queryRunningAntigravityWindowTitles() {
+  if (process.platform !== "win32") return [];
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'Antigravity' } | ForEach-Object { $_.MainWindowTitle }",
+      ],
+      { timeout: 3000, windowsHide: true },
+    );
+    return String(stdout || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export async function inspectAntigravityIdeState({
+  storagePaths = [
+    path.join(process.env.APPDATA || "", "Antigravity IDE", "User", "globalStorage", "storage.json"),
+    path.join(process.env.APPDATA || "", "Antigravity", "User", "globalStorage", "storage.json"),
+  ],
+  windowTitlesOverride = null,
+} = {}) {
+  const windowTitles = Array.isArray(windowTitlesOverride)
+    ? windowTitlesOverride
+    : await queryRunningAntigravityWindowTitles();
+  const ideRunning = windowTitles.length > 0;
+  const parsedTitles = windowTitles.map(parseIdeWindowTitle);
+
+  const openFolders = new Map(); // lowerPath -> { path, focused, activeTab }
+  let activeWindowPath = null;
+  let activeWindowName = null;
+
+  for (const stPath of storagePaths) {
+    if (!stPath || !fs.existsSync(stPath)) continue;
+    try {
+      const raw = JSON.parse(fs.readFileSync(stPath, "utf8"));
+      const wsState = raw?.windowsState;
+      const lastFolder = decodeFolderUriToPath(wsState?.lastActiveWindow?.folder);
+      if (lastFolder && fs.existsSync(lastFolder)) {
+        activeWindowPath = lastFolder;
+        activeWindowName = path.basename(lastFolder);
+      }
+
+      if (ideRunning && Array.isArray(wsState?.openedWindows)) {
+        for (const win of wsState.openedWindows) {
+          const folderPath = decodeFolderUriToPath(win?.folder);
+          if (!folderPath || !fs.existsSync(folderPath)) continue;
+          const folderName = path.basename(folderPath).toLowerCase();
+          const titleHit = parsedTitles.find((t) => t.projectName && t.projectName.toLowerCase() === folderName);
+          const focused = Boolean(
+            (lastFolder && lastFolder.toLowerCase() === folderPath.toLowerCase()) || titleHit,
+          );
+          openFolders.set(folderPath.toLowerCase(), {
+            path: folderPath,
+            focused,
+            activeTab: titleHit?.activeTab || null,
+          });
+        }
+      }
+      break;
+    } catch {
+      // ignore corrupted/transient storage.json
+    }
+  }
+
+  return {
+    ideRunning,
+    openFolders,
+    activeWindowPath: ideRunning ? activeWindowPath : null,
+    activeWindowName: ideRunning ? activeWindowName : null,
+    parsedTitles,
+  };
+}
+
+export async function collectAgyCliVersion(agyBinary = resolveAgyBinary()) {
+  try {
+    const { stdout } = await execFileAsync(agyBinary, ["--version"], {
+      timeout: 5000,
+      windowsHide: true,
+    });
+    const firstLine = String(stdout || "").trim().split(/\r?\n/)[0]?.trim();
+    return firstLine || null;
+  } catch {
+    return null;
+  }
+}
+
 export function readVerifiedActiveEditorFile(dataDir) {
   // Only return a focused editor path if a real IDE companion extension wrote a fresh signal (<120s).
   // Never guess or fake this from filesystem mtime or ACP tool calls.
@@ -135,7 +262,10 @@ export function resolveDiscoveryRoots(env = process.env, { repoRoot = null } = {
   return Array.from(roots).filter((r) => fs.existsSync(r));
 }
 
-export async function inspectSingleWorkspace(wsPath, { recentEvents = [], activeEditorFile = null } = {}) {
+export async function inspectSingleWorkspace(
+  wsPath,
+  { recentEvents = [], activeEditorFile = null, isLiveOpen = false, isFocusedWindow = false, liveSource = null } = {},
+) {
   const absPath = path.resolve(wsPath);
   const name = path.basename(absPath);
   const hasGit = fs.existsSync(path.join(absPath, ".git"));
@@ -159,9 +289,14 @@ export async function inspectSingleWorkspace(wsPath, { recentEvents = [], active
   const newestRel = recent.bestPath ? path.relative(absPath, recent.bestPath).replace(/\\/g, "/") : null;
   const newestAt = recent.bestMtimeMs > 0 ? new Date(recent.bestMtimeMs).toISOString() : null;
 
-  const matchingEditor = activeEditorFile && activeEditorFile.toLowerCase().startsWith(absPath.toLowerCase())
-    ? path.relative(absPath, activeEditorFile).replace(/\\/g, "/")
-    : null;
+  let matchingEditor = null;
+  if (activeEditorFile) {
+    if (activeEditorFile.toLowerCase().startsWith(absPath.toLowerCase())) {
+      matchingEditor = path.relative(absPath, activeEditorFile).replace(/\\/g, "/");
+    } else if (!path.isAbsolute(activeEditorFile) && isLiveOpen) {
+      matchingEditor = activeEditorFile;
+    }
+  }
 
   return {
     name,
@@ -176,16 +311,54 @@ export async function inspectSingleWorkspace(wsPath, { recentEvents = [], active
     recently_modified_file: recentEvents[0]?.file_path || newestRel,
     recently_modified_at: recentEvents[0]?.at || newestAt,
     active_editor_file: matchingEditor,
-    status: "READY",
+    is_live_open: Boolean(isLiveOpen),
+    is_focused_window: Boolean(isFocusedWindow),
+    live_source: liveSource,
+    status: isLiveOpen ? "RUNNING" : "READY",
     last_active_at: newestAt || new Date().toISOString(),
   };
 }
 
-export async function discoverLocalWorkspaces(roots, { dataDir = null, recentEventsByWorkspace = new Map() } = {}) {
+export async function discoverLocalWorkspaces(
+  roots,
+  { dataDir = null, recentEventsByWorkspace = new Map(), ideState = null, activeTaskPaths = [] } = {},
+) {
   const seenPaths = new Set();
   const discovered = [];
-  const activeEditorFile = readVerifiedActiveEditorFile(dataDir);
+  const signalEditorFile = readVerifiedActiveEditorFile(dataDir);
+  const activeTaskSet = new Set(activeTaskPaths.map((p) => path.resolve(p).toLowerCase()));
+  const openMap = ideState?.openFolders || new Map();
 
+  const registerPath = async (candidatePath) => {
+    const candidate = path.resolve(candidatePath);
+    const key = candidate.toLowerCase();
+    if (seenPaths.has(key) || !fs.existsSync(candidate)) return;
+    seenPaths.add(key);
+    const ideEntry = openMap.get(key);
+    const acpActive = activeTaskSet.has(key);
+    const isLiveOpen = Boolean(ideEntry || acpActive);
+    const liveSource = acpActive ? "antigravity_acp" : (ideEntry ? "antigravity_ide" : null);
+    const editorFile = ideEntry?.activeTab || signalEditorFile;
+
+    const info = await inspectSingleWorkspace(candidate, {
+      recentEvents: recentEventsByWorkspace.get(key) || [],
+      activeEditorFile: editorFile,
+      isLiveOpen,
+      isFocusedWindow: Boolean(ideEntry?.focused || acpActive),
+      liveSource,
+    });
+    discovered.push(info);
+  };
+
+  // 1. Register every currently open Antigravity IDE window or active ACP workspace first
+  for (const ideWin of openMap.values()) {
+    await registerPath(ideWin.path);
+  }
+  for (const activeP of activeTaskPaths) {
+    await registerPath(activeP);
+  }
+
+  // 2. Discover saved local projects across configured roots
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
     let entries = [];
@@ -207,15 +380,10 @@ export async function discoverLocalWorkspaces(roots, { dataDir = null, recentEve
         valid = false;
       }
       if (!valid) continue;
-      seenPaths.add(key);
-      const info = await inspectSingleWorkspace(candidate, {
-        recentEvents: recentEventsByWorkspace.get(key) || [],
-        activeEditorFile,
-      });
-      discovered.push(info);
-      if (discovered.length >= 25) break;
+      await registerPath(candidate);
+      if (discovered.length >= 30) break;
     }
-    if (discovered.length >= 25) break;
+    if (discovered.length >= 30) break;
   }
 
   return discovered;
