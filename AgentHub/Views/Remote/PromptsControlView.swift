@@ -260,7 +260,7 @@ struct PromptsControlView: View {
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.textMuted)
                         }
-                        Text(message.body)
+                        Text(message.text)
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textPrimary)
                     }
