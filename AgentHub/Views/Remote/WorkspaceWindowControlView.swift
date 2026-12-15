@@ -82,8 +82,8 @@ struct WorkspaceWindowControlView: View {
                         if let feedbackMessage {
                             statusBanner(feedbackMessage, isError: false)
                         }
-                        if let errorMessage ?? environment.remoteControlStore.errorMessage {
-                            statusBanner(errorMessage ?? environment.remoteControlStore.errorMessage ?? "", isError: true)
+                        if let activeError = errorMessage ?? environment.remoteControlStore.errorMessage {
+                            statusBanner(activeError, isError: true)
                         }
 
                         if !windowPendingApprovals.isEmpty {
