@@ -17,7 +17,7 @@ struct StatusBadge: View {
         .background(status.backgroundColor, in: Capsule())
         .overlay(
             Capsule()
-                .strokeBorder(status.foregroundColor.opacity(0.18), lineWidth: 1)
+                .strokeBorder(status.foregroundColor.opacity(0.24), lineWidth: 1)
         )
     }
 }
@@ -29,7 +29,7 @@ struct ProviderBadge: View {
     private var tint: Color {
         switch provider {
         case .gemini: return AppTheme.accent
-        case .antigravitySDK: return AppTheme.indigo
+        case .antigravitySDK: return AppTheme.sakuraPink
         case .futureManagedAntigravity: return AppTheme.textMuted
         }
     }
@@ -50,9 +50,9 @@ struct ProviderBadge: View {
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
         }
-        .foregroundStyle(tint)
+        .foregroundStyle(provider == .antigravitySDK ? AppTheme.vermilionRed : tint)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(tint.opacity(0.08), in: Capsule())
+        .background(tint.opacity(0.12), in: Capsule())
     }
 }

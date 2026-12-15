@@ -2,38 +2,38 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var viewModel: SettingsViewModel
+    @AppStorage("sparkflow.appearance.mode") private var appearanceModeRaw: String = SparkAppearanceMode.washiLight.rawValue
     @State private var showResetConfirmation = false
 
     private var environment: AppEnvironment {
         viewModel.environmentRef
     }
 
+    private var appearanceMode: SparkAppearanceMode {
+        SparkAppearanceMode(rawValue: appearanceModeRaw) ?? .washiLight
+    }
+
     var body: some View {
-        ZStack(alignment: .bottom) {
-            AppTheme.canvasBackground.ignoresSafeArea()
-
-            FujiAtmosphereView(placement: .bottomFooter, height: 185, opacity: 0.65)
-                .ignoresSafeArea(edges: .bottom)
-
+        SakuraScreenScaffold(topHeight: 165, topOpacity: 0.42, bottomHeight: 135, showPetals: false) {
             ScrollView {
                 VStack(spacing: 16) {
                     profileCard
                     settingsMenuCard
 
-                    Spacer(minLength: 36)
+                    Spacer(minLength: 16)
 
                     Button {
                         showResetConfirmation = true
                     } label: {
                         Text("Sign Out")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AppTheme.danger)
+                            .foregroundStyle(AppTheme.vermilionRed)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(AppTheme.danger.opacity(0.25), lineWidth: 1)
+                                    .strokeBorder(AppTheme.vermilionRed.opacity(0.32), lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
@@ -46,7 +46,7 @@ struct SettingsView: View {
                             .foregroundStyle(AppTheme.textPrimary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(Color.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .strokeBorder(AppTheme.hairlineBorder, lineWidth: 1)
@@ -62,7 +62,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
-                .padding(.bottom, 24)
+                .padding(.bottom, 28)
             }
         }
         .navigationTitle("Settings")
@@ -198,13 +198,53 @@ struct SettingsView: View {
 
                 Divider().padding(.leading, 54)
 
-                NavigationLink {
-                    BackendReadinessDetailView(viewModel: viewModel)
+                Menu {
+                    ForEach(SparkAppearanceMode.allCases) { option in
+                        Button {
+                            appearanceModeRaw = option.rawValue
+                        } label: {
+                            HStack {
+                                Text(option.displayLabel)
+                                if option == appearanceMode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
                 } label: {
-                    settingsRow(title: "Appearance", trailing: "Light") {
-                        Image(systemName: "sun.max.fill")
+                    settingsRow(title: "Appearance", trailing: appearanceMode.displayLabel) {
+                        Image(systemName: appearanceMode == .indigoDark ? "moon.stars.fill" : "sun.max.fill")
                             .font(.system(size: 18))
-                            .foregroundStyle(AppTheme.warning)
+                            .foregroundStyle(AppTheme.mutedGold)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 54)
+
+                NavigationLink {
+                    PermissionsQueueView(environment: environment)
+                } label: {
+                    settingsRow(
+                        title: "Approvals Gate",
+                        trailing: environment.remoteControlStore.pendingPermissionsCount > 0 ? "\(environment.remoteControlStore.pendingPermissionsCount)" : nil
+                    ) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(AppTheme.mutedGold)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 54)
+
+                NavigationLink {
+                    UsageControlView(environment: environment)
+                } label: {
+                    settingsRow(title: "Antigravity Quota & Usage", trailing: nil) {
+                        Image(systemName: "gauge.with.dots.needle.33percent")
+                            .font(.system(size: 18))
+                            .foregroundStyle(AppTheme.sakuraPink)
                     }
                 }
                 .buttonStyle(.plain)

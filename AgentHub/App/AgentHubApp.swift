@@ -31,8 +31,13 @@ struct AgentHubApp: App {
     @UIApplicationDelegateAdaptor(SparkFlowAppDelegate.self) private var appDelegate
     #endif
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("sparkflow.appearance.mode") private var appearanceModeRaw: String = SparkAppearanceMode.washiLight.rawValue
     @State private var environment = AppEnvironment()
     @State private var isShowingSplash = true
+
+    private var appearanceMode: SparkAppearanceMode {
+        SparkAppearanceMode(rawValue: appearanceModeRaw) ?? .washiLight
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -44,7 +49,7 @@ struct AgentHubApp: App {
                         RootTabView(environment: environment)
                     }
                 }
-                .preferredColorScheme(.light)
+                .preferredColorScheme(appearanceMode.preferredColorScheme)
 
                 if isShowingSplash {
                     SplashView {

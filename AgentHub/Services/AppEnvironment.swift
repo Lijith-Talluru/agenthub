@@ -4,9 +4,18 @@ import Observation
 enum RootTab: CaseIterable, Hashable {
     case home
     case projects
-    case tasks
+    case voice
+    case settings
+}
+
+enum RemoteOverlayRoute: Identifiable, Hashable {
+    case sendPrompt
     case approvals
+    case activity
+    case files
     case usage
+
+    var id: Self { self }
 }
 
 /// Unified observable task coordinator that delegates to `MockTaskService` in Phase 1 simulation
@@ -281,6 +290,8 @@ final class AppEnvironment {
     var selectedWorkspaceID: UUID?
     var selectedTaskIDForNavigation: UUID?
     var highlightedPermissionID: UUID?
+    var presentedOverlayRoute: RemoteOverlayRoute? = nil
+    var workspaceControlDestinationID: UUID? = nil
     var repositories: [RepositoryProject] = []
     var preselectedRepositoryForNewTask: RepositoryProject?
     var isPresentingNewTaskModal: Bool = false
@@ -489,7 +500,7 @@ final class AppEnvironment {
 
     func openTask(_ taskID: UUID) {
         selectedTaskIDForNavigation = taskID
-        selectedTab = .tasks
+        presentedOverlayRoute = .activity
     }
 
     func openWorkspaceRoute(workspaceID: UUID?, taskID: UUID?, permissionID: UUID?, windowID: String?) {
@@ -510,11 +521,13 @@ final class AppEnvironment {
         highlightedPermissionID = permissionID
 
         if permissionID != nil {
-            selectedTab = .approvals
-        } else if selectedWorkspaceID != nil {
+            presentedOverlayRoute = .approvals
+        } else if let wsID = selectedWorkspaceID {
+            presentedOverlayRoute = nil
             selectedTab = .projects
+            workspaceControlDestinationID = wsID
         } else if taskID != nil {
-            selectedTab = .tasks
+            presentedOverlayRoute = .activity
         } else {
             selectedTab = .home
         }
@@ -524,18 +537,22 @@ final class AppEnvironment {
         guard let link = AgentHubDeepLink.parse(url: url) else { return }
         switch link {
         case .home:
+            presentedOverlayRoute = nil
             selectedTab = .home
         case .task(let id):
             openTask(id)
         case .approval(let id):
             highlightedPermissionID = id
-            selectedTab = .approvals
+            presentedOverlayRoute = .approvals
         case .pendingApprovals:
-            selectedTab = .approvals
+            presentedOverlayRoute = .approvals
         case .workspaceRoute(let workspaceID, let taskID, let permissionID, let windowID):
             openWorkspaceRoute(workspaceID: workspaceID, taskID: taskID, permissionID: permissionID, windowID: windowID)
-        case .aiUsage, .providerManagement, .budgetSettings, .settings:
-            selectedTab = .usage
+        case .aiUsage, .providerManagement, .budgetSettings:
+            presentedOverlayRoute = .usage
+        case .settings:
+            presentedOverlayRoute = nil
+            selectedTab = .settings
         default:
             selectedTab = .home
             activeDeepLink = link

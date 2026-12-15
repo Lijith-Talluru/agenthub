@@ -4,10 +4,17 @@ struct SectionCard<Content: View>: View {
     let content: Content
     var padding: CGFloat = 16
     var backgroundColor: Color = AppTheme.cardBackground
+    var goldBorder: Bool = false
 
-    init(padding: CGFloat = 16, backgroundColor: Color = AppTheme.cardBackground, @ViewBuilder content: () -> Content) {
+    init(
+        padding: CGFloat = 16,
+        backgroundColor: Color = AppTheme.cardBackground,
+        goldBorder: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) {
         self.padding = padding
         self.backgroundColor = backgroundColor
+        self.goldBorder = goldBorder
         self.content = content()
     }
 
@@ -18,9 +25,12 @@ struct SectionCard<Content: View>: View {
             .background(backgroundColor, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
-                    .strokeBorder(AppTheme.hairlineBorder.opacity(0.75), lineWidth: 1)
+                    .strokeBorder(
+                        goldBorder ? AppTheme.mutedGold.opacity(0.62) : AppTheme.hairlineBorder.opacity(0.85),
+                        lineWidth: goldBorder ? 1.15 : 1
+                    )
             )
-            .shadow(color: Color.black.opacity(0.025), radius: 8, x: 0, y: 2)
+            .shadow(color: Color.black.opacity(0.035), radius: 10, x: 0, y: 3)
     }
 }
 
@@ -56,7 +66,7 @@ struct StatPastelTileView: View {
         .background(background.opacity(0.85), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(tint.opacity(0.18), lineWidth: 1)
+                .strokeBorder(tint.opacity(0.22), lineWidth: 1)
         )
     }
 }
@@ -75,7 +85,7 @@ struct MetricTileView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(tint)
                     .frame(width: 30, height: 30)
-                    .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 Text(value)
                     .font(.title2.weight(.bold))
                     .foregroundStyle(AppTheme.textPrimary)
@@ -100,7 +110,7 @@ struct PhaseBannerView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "sparkles")
-                .foregroundStyle(AppTheme.accent)
+                .foregroundStyle(AppTheme.mutedGold)
                 .font(.caption.weight(.semibold))
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {

@@ -2,50 +2,96 @@ import SwiftUI
 
 struct RootTabView: View {
     @Bindable var environment: AppEnvironment
+    @State private var isShowingQuickPrompt = false
 
     var body: some View {
-        TabView(selection: $environment.selectedTab) {
+        ZStack {
             NavigationStack {
                 HomeRemoteView(environment: environment)
             }
-            .tabItem {
-                Label("Home", systemImage: "house.fill")
-            }
-            .tag(RootTab.home)
+            .opacity(environment.selectedTab == .home ? 1 : 0)
+            .allowsHitTesting(environment.selectedTab == .home)
+            .accessibilityHidden(environment.selectedTab != .home)
 
             NavigationStack {
                 LiveProjectsView(environment: environment)
             }
-            .tabItem {
-                Label("Projects", systemImage: "folder.fill")
-            }
-            .tag(RootTab.projects)
+            .opacity(environment.selectedTab == .projects ? 1 : 0)
+            .allowsHitTesting(environment.selectedTab == .projects)
+            .accessibilityHidden(environment.selectedTab != .projects)
 
             NavigationStack {
-                TasksControlView(environment: environment)
+                VoiceCommandView(environment: environment)
             }
-            .tabItem {
-                Label("Tasks", systemImage: "checklist")
-            }
-            .tag(RootTab.tasks)
+            .opacity(environment.selectedTab == .voice ? 1 : 0)
+            .allowsHitTesting(environment.selectedTab == .voice)
+            .accessibilityHidden(environment.selectedTab != .voice)
 
             NavigationStack {
-                PermissionsQueueView(environment: environment)
+                SettingsView(viewModel: SettingsViewModel(environment: environment))
             }
-            .tabItem {
-                Label("Approvals", systemImage: "checkmark.shield.fill")
-            }
-            .badge(environment.remoteControlStore.pendingPermissionsCount)
-            .tag(RootTab.approvals)
-
-            NavigationStack {
-                UsageControlView(environment: environment)
-            }
-            .tabItem {
-                Label("Usage", systemImage: "gauge.with.dots.needle.33percent")
-            }
-            .tag(RootTab.usage)
+            .opacity(environment.selectedTab == .settings ? 1 : 0)
+            .allowsHitTesting(environment.selectedTab == .settings)
+            .accessibilityHidden(environment.selectedTab != .settings)
         }
-        .tint(environment.selectedTab == .home ? AppTheme.homeTabCoral : AppTheme.inkButton)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SakuraCurvedDockBar(
+                selectedTab: $environment.selectedTab,
+                pendingApprovalsCount: environment.remoteControlStore.pendingPermissionsCount,
+                isRecordingVoice: false,
+                onCenterCommandTap: {
+                    isShowingQuickPrompt = true
+                }
+            )
+        }
+        .sheet(isPresented: $isShowingQuickPrompt) {
+            NavigationStack {
+                PromptsControlView(environment: environment)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { isShowingQuickPrompt = false }
+                        }
+                    }
+            }
+        }
+        .sheet(item: $environment.presentedOverlayRoute) { route in
+            NavigationStack {
+                overlayDestination(for: route)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { environment.presentedOverlayRoute = nil }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $environment.isPresentingNewTaskModal) {
+            NavigationStack {
+                NewTaskView(environment: environment)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { environment.isPresentingNewTaskModal = false }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $environment.isPresentingProfileSwitcher) {
+            ProfileSelectionView(environment: environment, allowDismiss: true)
+        }
+    }
+
+    @ViewBuilder
+    private func overlayDestination(for route: RemoteOverlayRoute) -> some View {
+        switch route {
+        case .sendPrompt:
+            PromptsControlView(environment: environment)
+        case .approvals:
+            PermissionsQueueView(environment: environment)
+        case .activity:
+            ActivityLogsHubView(environment: environment)
+        case .files:
+            ProjectFilesHubView(environment: environment)
+        case .usage:
+            UsageControlView(environment: environment)
+        }
     }
 }

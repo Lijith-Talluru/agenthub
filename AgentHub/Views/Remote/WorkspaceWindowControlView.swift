@@ -176,75 +176,104 @@ struct WorkspaceWindowControlView: View {
 
     private func windowIdentityCard(_ ws: CloudWorkspaceRecord) -> some View {
         let allSessions = Array(Set(ws.sessionIdentifiers + windowTasks.compactMap(\.antigravitySessionID))).sorted()
-        return SectionCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top) {
+        return ZStack {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(AppTheme.deepIndigo)
+
+            Image("ControlRoomIndigoBg")
+                .resizable()
+                .scaledToFill()
+                .opacity(0.45)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [AppTheme.deepIndigo.opacity(0.92), AppTheme.deepIndigo.opacity(0.65)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .top, spacing: 10) {
+                    ControlRoomSakuraHalo(size: 46)
+
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(ws.displayName)
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(AppTheme.textPrimary)
+                                .font(AppTheme.editorialFont(size: 20, weight: .bold))
+                                .foregroundStyle(AppTheme.softWhite)
                             if ws.isFocusedWindow == true {
                                 Text("FOCUSED")
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(AppTheme.mutedVermilion)
+                                    .foregroundStyle(AppTheme.deepIndigo)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(AppTheme.softBlush, in: Capsule())
+                                    .background(AppTheme.champagneGold, in: Capsule())
                             }
                         }
                         Text("Window \(ws.shortWindowID)\(ws.processID.map { " · PID \($0)" } ?? "")\(ws.osWindowHandle.map { " · \($0)" } ?? "")")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(AppTheme.textMuted)
+                            .font(AppTheme.monoFont(size: 11))
+                            .foregroundStyle(AppTheme.softWhite.opacity(0.76))
                     }
                     Spacer()
-                    Text(ws.liveStatusLabel)
+                    Text(ws.isEffectivelyLiveOpen ? "Running" : "Offline")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(ws.isEffectivelyLiveOpen ? AppTheme.sakuraSuccess : AppTheme.textSecondary)
-                        .padding(.horizontal, 8)
+                        .foregroundStyle(ws.isEffectivelyLiveOpen ? AppTheme.softWhite : AppTheme.softWhite.opacity(0.75))
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(ws.isEffectivelyLiveOpen ? AppTheme.successSoft : AppTheme.subtleSurface, in: Capsule())
+                        .background(
+                            (ws.isEffectivelyLiveOpen ? AppTheme.success.opacity(0.85) : AppTheme.softWhite.opacity(0.14)),
+                            in: Capsule()
+                        )
                 }
 
                 Text(ws.workspacePath)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .font(AppTheme.monoFont(size: 11))
+                    .foregroundStyle(AppTheme.softWhite.opacity(0.82))
                     .textSelection(.enabled)
 
                 HStack(spacing: 10) {
                     Label(ws.currentBranch, systemImage: "arrow.triangle.branch")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .foregroundStyle(AppTheme.champagneGold)
                     if let fw = ws.framework, !fw.isEmpty {
                         Text(fw)
                             .font(.caption2)
-                            .foregroundStyle(AppTheme.textSecondary)
+                            .foregroundStyle(AppTheme.softWhite.opacity(0.78))
                     }
                     Text(ws.isDirty == true ? "Modified" : "Clean")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(ws.isDirty == true ? AppTheme.warning : AppTheme.sakuraSuccess)
+                        .foregroundStyle(ws.isDirty == true ? AppTheme.champagneGold : Color(red: 0.56, green: 0.90, blue: 0.69))
                 }
 
                 if !allSessions.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Opened Antigravity Tabs (\(allSessions.count))")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AppTheme.textSecondary)
+                            .foregroundStyle(AppTheme.softWhite.opacity(0.76))
                         ForEach(allSessions.prefix(4), id: \.self) { sessionLabel in
                             HStack(spacing: 6) {
                                 Image(systemName: "bubble.left.and.text.bubble.right")
                                     .font(.caption2)
-                                    .foregroundStyle(AppTheme.fujiBlue)
+                                    .foregroundStyle(AppTheme.sakuraPink)
                                 Text(sessionLabel.contains(" · ") ? sessionLabel : String(sessionLabel.prefix(12)))
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(AppTheme.fujiBlue)
+                                    .font(AppTheme.monoFont(size: 11))
+                                    .foregroundStyle(AppTheme.softWhite)
                                     .lineLimit(1)
                             }
                         }
                     }
+                    .padding(.top, 2)
                 }
             }
+            .padding(16)
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(AppTheme.mutedGold.opacity(0.68), lineWidth: 1.1)
+        )
     }
 
     private func windowApprovalsSection(_ ws: CloudWorkspaceRecord) -> some View {
@@ -535,14 +564,18 @@ struct WorkspaceWindowControlView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     ForEach(task.logs.suffix(5)) { entry in
                                         Text("[\(entry.entryKind.rawValue.uppercased())] \(entry.message)")
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(AppTheme.textPrimary)
+                                            .font(AppTheme.monoFont(size: 11))
+                                            .foregroundStyle(AppTheme.consoleText.opacity(0.92))
                                             .lineLimit(2)
                                     }
                                 }
-                                .padding(8)
+                                .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .background(AppTheme.consoleBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(AppTheme.mutedGold.opacity(0.32), lineWidth: 0.8)
+                                )
                             }
                             HStack(spacing: 8) {
                                 Button("Inspect Full Session") {

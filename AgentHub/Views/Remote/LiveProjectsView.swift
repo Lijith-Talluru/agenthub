@@ -147,7 +147,17 @@ struct LiveProjectsView: View {
             WorkspaceWindowControlView(environment: environment, workspaceID: wsID)
         }
         .task {
+            if let routeWsID = environment.workspaceControlDestinationID {
+                pushedWorkspaceID = routeWsID
+                environment.workspaceControlDestinationID = nil
+            }
             await environment.reloadActiveWorkspaceData()
+        }
+        .onChange(of: environment.workspaceControlDestinationID) { _, newID in
+            if let newID {
+                pushedWorkspaceID = newID
+                environment.workspaceControlDestinationID = nil
+            }
         }
     }
 
@@ -257,7 +267,7 @@ struct LiveProjectsView: View {
         }
         let shortID = String(ws.id.uuidString.prefix(8))
 
-        return SectionCard(padding: 14) {
+        return SectionCard(padding: 14, goldBorder: ws.isFocusedWindow == true || ws.isEffectivelyLiveOpen) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -269,22 +279,22 @@ struct LiveProjectsView: View {
                             if ws.isFocusedWindow == true {
                                 Text("FOCUSED")
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(AppTheme.mutedVermilion)
+                                    .foregroundStyle(AppTheme.deepIndigo)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(AppTheme.softBlush, in: Capsule())
+                                    .background(AppTheme.champagneGold, in: Capsule())
                             }
                         }
-                        Text("\(ws.shortWindowID) · \(ws.workerName ?? "Windows Host")\(ws.sessionIdentifiers.isEmpty ? "" : " · \(ws.sessionIdentifiers.count) ACP")")
+                        Text("\(ws.shortWindowID) · \(ws.workerName ?? "Windows Host")\(ws.sessionIdentifiers.isEmpty ? "" : " · \(ws.sessionIdentifiers.count) Tab(s)")")
                             .font(.caption2.monospaced())
                             .foregroundStyle(AppTheme.textMuted)
                     }
 
                     Spacer()
 
-                    Text(ws.liveStatusLabel)
+                    Text(ws.isEffectivelyLiveOpen ? "Running" : "Disconnected")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(ws.isEffectivelyLiveOpen ? AppTheme.sakuraSuccess : AppTheme.textSecondary)
+                        .foregroundStyle(ws.isEffectivelyLiveOpen ? AppTheme.success : AppTheme.textSecondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background((ws.isEffectivelyLiveOpen ? AppTheme.successSoft : AppTheme.subtleSurface), in: Capsule())

@@ -79,6 +79,9 @@
 		A11100070000000000000007 /* LiveProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100070000000000000007 /* LiveProjectsView.swift */; };
 		A11100080000000000000008 /* TasksControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100080000000000000008 /* TasksControlView.swift */; };
 		A11100090000000000000009 /* WorkspaceWindowControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100090000000000000009 /* WorkspaceWindowControlView.swift */; };
+		A11100100000000000000010 /* VoiceCommandView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100100000000000000010 /* VoiceCommandView.swift */; };
+		A11100110000000000000011 /* ActivityLogsHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100110000000000000011 /* ActivityLogsHubView.swift */; };
+		A11100120000000000000012 /* ProjectFilesHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11100120000000000000012 /* ProjectFilesHubView.swift */; };
 		B6356DF349D81D4C8B066228 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7548101916FAF166CBAF3C54 /* AppTheme.swift */; };
 		CBAC4312760B898645DFFB40 /* TaskStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E224F22E9DA66A0AA42B35C /* TaskStatus.swift */; };
 		C49D54140E16C60048E7080D /* CodingProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 717ED3E5BA8895AEA37F1C4E /* CodingProvider.swift */; };
@@ -199,6 +202,9 @@
 		B11100070000000000000007 /* LiveProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/LiveProjectsView.swift"; sourceTree = "<group>"; };
 		B11100080000000000000008 /* TasksControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/TasksControlView.swift"; sourceTree = "<group>"; };
 		B11100090000000000000009 /* WorkspaceWindowControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/WorkspaceWindowControlView.swift"; sourceTree = "<group>"; };
+		B11100100000000000000010 /* VoiceCommandView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/VoiceCommandView.swift"; sourceTree = "<group>"; };
+		B11100110000000000000011 /* ActivityLogsHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/ActivityLogsHubView.swift"; sourceTree = "<group>"; };
+		B11100120000000000000012 /* ProjectFilesHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentHub/Views/Remote/ProjectFilesHubView.swift"; sourceTree = "<group>"; };
 		233E238A98C7418DD80CB39F /* AgentHub.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AgentHub/AgentHub.entitlements"; sourceTree = "<group>"; };
 		4E334DE5F5CC71811DA6D441 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AgentHubWidgets/Info.plist"; sourceTree = "<group>"; };
 		38CFD9F902A446E8F2ACE232 /* AgentHubWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AgentHubWidgets/AgentHubWidgets.entitlements"; sourceTree = "<group>"; };
@@ -326,6 +332,9 @@
 				B11100070000000000000007,
 				B11100080000000000000008,
 				B11100090000000000000009,
+				B11100100000000000000010,
+				B11100110000000000000011,
+				B11100120000000000000012,
 				233E238A98C7418DD80CB39F,
 			);
 			name = AgentHub;
@@ -549,6 +558,9 @@
 				A11100070000000000000007 /* LiveProjectsView.swift in Sources */,
 				A11100080000000000000008 /* TasksControlView.swift in Sources */,
 				A11100090000000000000009 /* WorkspaceWindowControlView.swift in Sources */,
+				A11100100000000000000010 /* VoiceCommandView.swift in Sources */,
+				A11100110000000000000011 /* ActivityLogsHubView.swift in Sources */,
+				A11100120000000000000012 /* ProjectFilesHubView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

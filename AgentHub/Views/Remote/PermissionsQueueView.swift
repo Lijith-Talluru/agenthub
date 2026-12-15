@@ -169,13 +169,19 @@ struct PermissionsQueueView: View {
         let sessionDisplay = req.acpSessionID ?? matchedTask?.antigravitySessionID
         let isHighlighted = environment.highlightedPermissionID == req.id
 
-        return SectionCard(padding: 15) {
+        return SectionCard(padding: 15, goldBorder: true) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Label(req.toolName, systemImage: "terminal.fill")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(AppTheme.textPrimary)
                     Spacer()
+                    Text("PENDING")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(AppTheme.deepIndigo)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(AppTheme.champagneGold, in: Capsule())
                     riskBadge(req.riskLevel)
                 }
 
@@ -312,7 +318,7 @@ struct PermissionsQueueView: View {
                     SectionCard(padding: 13) {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: req.status == .accepted ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(req.status == .accepted ? AppTheme.sakuraSuccess : AppTheme.mutedVermilion)
+                                .foregroundStyle(req.status == .accepted ? AppTheme.success : AppTheme.vermilionRed)
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack {
                                     Text("\(req.toolName) · \(req.actionTitle)")
@@ -321,7 +327,7 @@ struct PermissionsQueueView: View {
                                     Spacer()
                                     Text(req.status.displayLabel)
                                         .font(.caption2.weight(.bold))
-                                        .foregroundStyle(req.status == .accepted ? AppTheme.sakuraSuccess : AppTheme.mutedVermilion)
+                                        .foregroundStyle(req.status == .accepted ? AppTheme.success : AppTheme.vermilionRed)
                                 }
                                 if let cmd = req.commandLine {
                                     Text(cmd)
