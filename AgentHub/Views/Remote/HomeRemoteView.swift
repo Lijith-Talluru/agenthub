@@ -700,7 +700,7 @@ struct HomeRemoteView: View {
         let activeSessionsCount = tasks.filter { $0.status.isActiveExecution }.count
         let activeTasksCount = tasks.filter { $0.status.isActiveExecution || $0.status == .queued || $0.status == .paused }.count
         let approvalsCount = environment.remoteControlStore.pendingPermissionsCount
-        let queuedPromptsCount = environment.remoteControlStore.promptQueue.filter { $0.status == .queued || $0.status == .processing }.count
+        let queuedPromptsCount = environment.remoteControlStore.promptQueue.filter { $0.status == .queued || $0.status == .running }.count
 
         let columns = [
             GridItem(.flexible(), spacing: 8),
@@ -1393,7 +1393,7 @@ struct HomeRemoteView: View {
 
     private func logBadgeColor(_ severity: LogSeverity) -> Color {
         switch severity {
-        case .pass: return AppTheme.sakuraSuccess
+        case .success: return AppTheme.sakuraSuccess
         case .warning: return AppTheme.warning
         case .error: return AppTheme.mutedVermilion
         case .step: return AppTheme.fujiBlue

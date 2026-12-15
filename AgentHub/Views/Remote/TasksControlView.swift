@@ -183,7 +183,7 @@ struct TasksControlView: View {
     private var tasksHeaderCard: some View {
         let activeCount = tasks.filter { $0.status.isActiveExecution }.count
         let queuedCount = tasks.filter { $0.status == .queued }.count
-        let promptQueueCount = environment.remoteControlStore.promptQueue.filter { $0.status == .queued || $0.status == .processing }.count
+        let promptQueueCount = environment.remoteControlStore.promptQueue.filter { $0.status == .queued || $0.status == .running }.count
 
         return SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
