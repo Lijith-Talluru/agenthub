@@ -13,8 +13,13 @@ final class WorkspaceStore {
     var activeProfile: WorkspaceProfile?
     var antigravityAccounts: [AntigravityAccount] = []
     var githubConnections: [GitHubConnection] = []
+    var allWorkers: [CloudWorkerRecord] = []
     var onlineWorkers: [CloudWorkerRecord] = []
     var cloudWorkspaces: [CloudWorkspaceRecord] = []
+
+    var primaryWorker: CloudWorkerRecord? {
+        onlineWorkers.first ?? allWorkers.first
+    }
     var localCloneRequests: [LocalCloneRequest] = []
     var companionSyncEvents: [CompanionSyncEvent] = []
 
@@ -120,6 +125,7 @@ final class WorkspaceStore {
         activeProfile = nil
         antigravityAccounts = []
         githubConnections = []
+        allWorkers = []
         onlineWorkers = []
         cloudWorkspaces = []
         localCloneRequests = []
@@ -207,13 +213,15 @@ final class WorkspaceStore {
         async let workerFetch: [CloudWorkerRecord] = client.restGet(
             "cloud_workers",
             queryItems: [
-                URLQueryItem(name: "status", value: "in.(online,busy)"),
-                URLQueryItem(name: "order", value: "last_heartbeat_at.desc")
+                URLQueryItem(name: "order", value: "last_heartbeat_at.desc"),
+                URLQueryItem(name: "limit", value: "10")
             ]
         )
         antigravityAccounts = (try? await agFetch) ?? []
         githubConnections = (try? await ghFetch) ?? []
-        onlineWorkers = (try? await workerFetch) ?? []
+        let fetchedWorkers = (try? await workerFetch) ?? []
+        allWorkers = fetchedWorkers
+        onlineWorkers = fetchedWorkers.filter(\.isRecentlyReachable)
         await loadCompanionStateForActiveProfile()
     }
 
@@ -227,7 +235,7 @@ final class WorkspaceStore {
         async let cwFetch: [CloudWorkspaceRecord] = client.restGet(
             "cloud_workspaces",
             queryItems: [
-                URLQueryItem(name: "workspace_profile_id", value: "eq.\(profileID.uuidString)"),
+                URLQueryItem(name: "or", value: "(workspace_profile_id.eq.\(profileID.uuidString),workspace_profile_id.is.null)"),
                 URLQueryItem(name: "order", value: "last_active_at.desc")
             ]
         )

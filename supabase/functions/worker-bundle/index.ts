@@ -47,11 +47,25 @@ Deno.serve(async (req: Request) => {
     .single();
   if (taskErr || !task) return errorResponse("Task not found", 404);
 
-  const { data: repository } = await supabase
-    .from("repositories")
-    .select("*")
-    .eq("id", task.repository_id)
-    .single();
+  let repository = null;
+  if (task.repository_id) {
+    const { data } = await supabase
+      .from("repositories")
+      .select("*")
+      .eq("id", task.repository_id)
+      .maybeSingle();
+    repository = data;
+  }
+
+  let localWorkspace = null;
+  if (task.local_workspace_id) {
+    const { data } = await supabase
+      .from("cloud_workspaces")
+      .select("*")
+      .eq("id", task.local_workspace_id)
+      .maybeSingle();
+    localWorkspace = data;
+  }
 
   let installation = null;
   if (repository?.installation_id) {
@@ -169,6 +183,7 @@ Deno.serve(async (req: Request) => {
   return jsonResponse({
     task,
     repository,
+    localWorkspace,
     installation,
     messages: messages ?? [],
     queuedPrompts: queuedPrompts ?? [],

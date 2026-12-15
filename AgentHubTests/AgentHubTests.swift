@@ -422,4 +422,63 @@ final class AgentHubTests: XCTestCase {
         )
         XCTAssertEqual(queued.status, .queued)
     }
+
+    func testLocalWorkspaceAndWorkerCapabilitiesDecoding() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let workerJSON = """
+        {
+          "id": "168c9afd-83b4-4983-958f-b5193cb5cff9",
+          "name": "win-lichi",
+          "worker_kind": "persistent_vm",
+          "status": "online",
+          "endpoint_url": "https://example.trycloudflare.com",
+          "last_heartbeat_at": "2026-12-15T05:23:08Z",
+          "capabilities": {
+            "runner": "acp",
+            "platform": "win32",
+            "node_version": "v26.13.1",
+            "active_tasks": 0,
+            "agy_usage": {
+              "available": true,
+              "source": "agy_usage",
+              "captured_at": "2026-12-15T05:23:08Z",
+              "windows": [
+                { "scope": "Gemini Models", "window": "Five Hour Limit Remaining", "remaining": "88%", "resetAt": "2026-12-15T10:23:01Z" }
+              ]
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        let worker = try decoder.decode(CloudWorkerRecord.self, from: workerJSON)
+        XCTAssertEqual(worker.name, "win-lichi")
+        XCTAssertEqual(worker.capabilities?.runner, "acp")
+        XCTAssertEqual(worker.capabilities?.agyUsage?.windows?.first?.remaining, "88%")
+
+        let wsJSON = """
+        {
+          "id": "22222222-2222-2222-2222-222222222222",
+          "user_id": "33333333-3333-3333-3333-333333333333",
+          "workspace_profile_id": "44444444-4444-4444-4444-444444444444",
+          "repository_id": null,
+          "name": "antigravity-ios-app",
+          "project_kind": "hybrid",
+          "workspace_path": "C:\\\\Users\\\\tallu\\\\Downloads\\\\Kairo\\\\antigravity-ios-app",
+          "current_branch": "main",
+          "is_dirty": true,
+          "recently_modified_file": "AgentHub/Views/Remote/HomeRemoteView.swift",
+          "last_agent_file": "AgentHub/Services/SupabaseServices.swift",
+          "last_agent_action": "modified",
+          "active_editor_file": null,
+          "status": "READY",
+          "last_active_at": "2026-12-15T05:23:08Z"
+        }
+        """.data(using: .utf8)!
+        let ws = try decoder.decode(CloudWorkspaceRecord.self, from: wsJSON)
+        XCTAssertNil(ws.repositoryID)
+        XCTAssertNil(ws.activeEditorFile)
+        XCTAssertEqual(ws.displayName, "antigravity-ios-app")
+        XCTAssertEqual(ws.lastAgentAction, "modified")
+    }
 }

@@ -52,6 +52,35 @@ export function classifyPermissionDetails(toolCall = {}) {
   };
 }
 
+export function extractAcpFileActivity(upd = {}) {
+  const rawInput = upd.rawInput || upd.args || {};
+  const toolName = String(upd.name || upd.kind || "tool").toLowerCase();
+  const candidate =
+    rawInput.TargetFile ||
+    rawInput.Path ||
+    rawInput.FilePath ||
+    rawInput.AbsolutePath ||
+    rawInput.path ||
+    rawInput.file_path ||
+    rawInput.SearchDirectory ||
+    null;
+  if (!candidate || typeof candidate !== "string") return null;
+
+  let action = "accessed";
+  if (/write_to_file|create|touch/i.test(toolName)) action = "created";
+  else if (/replace|edit|modify|multi_replace|patch/i.test(toolName)) action = "modified";
+  else if (/delete|remove|rm/i.test(toolName)) action = "deleted";
+  else if (/view|read|grep|find|list|inspect/i.test(toolName)) action = "read";
+
+  return {
+    file_path: candidate.trim(),
+    action,
+    tool_name: String(upd.name || upd.kind || "tool"),
+    source: "acp",
+    at: new Date().toISOString(),
+  };
+}
+
 function runStatusCapture(binaryPath, args, { cwd, env, timeoutMs = 15000 }) {
   return new Promise((resolve, reject) => {
     const child = spawn(binaryPath, args, {
@@ -137,6 +166,7 @@ export class AntigravityACPProvider extends BaseCodingProvider {
 
   async execute(context) {
     const onLog = typeof context.onLog === "function" ? context.onLog : async () => {};
+    const onFileActivity = typeof context.onFileActivity === "function" ? context.onFileActivity : async () => {};
     const onPermissionRequest = typeof context.onPermissionRequest === "function" ? context.onPermissionRequest : null;
     const onSessionReady = typeof context.onSessionReady === "function" ? context.onSessionReady : async () => {};
     const onNextQueuedPrompt = typeof context.onNextQueuedPrompt === "function" ? context.onNextQueuedPrompt : async () => null;
@@ -265,18 +295,26 @@ export class AntigravityACPProvider extends BaseCodingProvider {
       if (!upd || typeof upd !== "object") return;
 
       if (upd.sessionUpdate === "tool_call" || upd.sessionUpdate === "tool_call_update") {
+        const fileActivity = extractAcpFileActivity(upd);
+        if (fileActivity) {
+          void onFileActivity({
+            ...fileActivity,
+            file_path: redactSecrets(fileActivity.file_path, secrets),
+          }).catch(() => {});
+        }
         const status = upd.status;
-        if (status === "completed" || status === "failed" || status === "rejected") {
+        if (status === "completed" || status === "failed" || status === "rejected" || upd.sessionUpdate === "tool_call") {
           const toolName = upd.name || "tool";
           const entryKind = toolName === "run_command" ? "terminal" : "tool";
           const rawInput = upd.rawInput || upd.args || {};
           const detail = rawInput.CommandLine ? `\`${rawInput.CommandLine}\`` : rawInput.TargetFile || rawInput.Path || "";
-          const line = redactSecrets(`Tool ${toolName} (${status})${detail ? `: ${detail}` : ""}`, secrets);
+          const line = redactSecrets(`Tool ${toolName} (${status || "started"})${detail ? `: ${detail}` : ""}`, secrets);
           planSteps.push(line);
-          await onLog(status === "completed" ? "INFO" : "WARN", line, entryKind, {
+          await onLog(status === "failed" || status === "rejected" ? "WARN" : "INFO", line, entryKind, {
             tool_name: toolName,
-            status,
+            status: status || "started",
             tool_call_id: upd.toolCallId,
+            file_path: fileActivity?.file_path || null,
           });
         }
       } else if (upd.sessionUpdate === "agent_message_chunk") {

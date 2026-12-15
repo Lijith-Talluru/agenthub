@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeRemoteView: View {
     @Bindable var environment: AppEnvironment
 
+    @State private var selectedWorkspaceID: UUID?
     @State private var selectedRepoID: UUID?
     @State private var selectedTaskID: UUID?
     @State private var promptDraft: String = ""
@@ -12,51 +13,75 @@ struct HomeRemoteView: View {
     @State private var feedbackMessage: String?
     @State private var errorMessage: String?
 
-    @State private var isShowingNewTask = false
     @State private var isShowingCreateProject = false
     @State private var isShowingNotifications = false
     @State private var isShowingLiveActivities = false
-    @State private var isShowingPendingApprovals = false
     @State private var isShowingProfileManager = false
     @State private var isShowingConnections = false
     @State private var isShowingCompanion = false
+    @State private var isShowingSettings = false
+    @State private var isShowingWorkspaceSheet = false
 
     @State private var previewTaskID: UUID?
     @State private var diffTask: AgentTask?
     @State private var detailTaskID: UUID?
     @State private var isConfirmingPush = false
+    @Environment(\.openURL) private var openURL
 
     private var tasks: [AgentTask] {
         environment.taskService.tasks
     }
 
-    private var activeCount: Int {
-        tasks.filter { $0.status.isActiveExecution }.count
+    private var workspaces: [CloudWorkspaceRecord] {
+        environment.workspaceStore.cloudWorkspaces
     }
 
-    private var completedCount: Int {
-        tasks.filter { $0.status == .completed || $0.status == .prCreated || $0.status == .reviewRequired }.count
+    private var primaryWorker: CloudWorkerRecord? {
+        environment.workspaceStore.primaryWorker
     }
 
-    private var failedCount: Int {
-        tasks.filter { $0.status == .failed }.count
+    private var activeAntigravity: AntigravityAccount? {
+        environment.workspaceStore.activeAntigravityAccount
     }
 
-    private var pendingApprovalsCount: Int {
-        tasks.filter { $0.status == .reviewRequired }.count + environment.remoteControlStore.pendingPermissionsCount
+    private var selectedWorkspace: CloudWorkspaceRecord? {
+        if let selectedWorkspaceID, let match = workspaces.first(where: { $0.id == selectedWorkspaceID }) {
+            return match
+        }
+        if let repo = selectedRepo,
+           let linked = workspaces.first(where: { $0.repositoryID == repo.id }) {
+            return linked
+        }
+        if let activeTaskPath = activeTask?.localWorkspacePath ?? activeTask?.acpCwd,
+           let matchedByPath = workspaces.first(where: { $0.workspacePath.caseInsensitiveCompare(activeTaskPath) == .orderedSame }) {
+            return matchedByPath
+        }
+        return workspaces.first
     }
 
     private var selectedRepo: RepositoryProject? {
         if let selectedRepoID, let found = environment.repositories.first(where: { $0.id == selectedRepoID }) {
             return found
         }
+        if let wsRepoID = selectedWorkspaceID.flatMap({ id in workspaces.first(where: { $0.id == id })?.repositoryID }),
+           let matchedRepo = environment.repositories.first(where: { $0.id == wsRepoID }) {
+            return matchedRepo
+        }
         return environment.repositories.first
+    }
+
+    private var hasTargetProject: Bool {
+        selectedWorkspace != nil || selectedRepo != nil
     }
 
     private var activeTask: AgentTask? {
         if let id = selectedTaskID ?? environment.selectedTaskIDForNavigation,
            let match = tasks.first(where: { $0.id == id }) {
             return match
+        }
+        if let ws = selectedWorkspace,
+           let wsTask = tasks.first(where: { $0.localWorkspaceID == ws.id || $0.repositoryName == ws.displayName }) {
+            return wsTask
         }
         if let repo = selectedRepo,
            let repoTask = tasks.first(where: { $0.repositoryID == repo.id }) {
@@ -74,18 +99,11 @@ struct HomeRemoteView: View {
         return "Developer"
     }
 
-    private var isCloudWorkerOnline: Bool {
-        !environment.workspaceStore.onlineWorkers.isEmpty
-    }
-
     var body: some View {
-        SakuraScreenScaffold(topHeight: 220, topOpacity: 0.56, bottomHeight: 145) {
+        SakuraScreenScaffold(topHeight: 205, topOpacity: 0.48, bottomHeight: 130) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     homeHeader
-                    statsRow
-                    primaryActionButtons
-                    quickAccessStrip
 
                     if environment.remoteControlStore.pendingPermissionsCount > 0 {
                         pendingPermissionBanner
@@ -98,29 +116,23 @@ struct HomeRemoteView: View {
                         statusBanner(errorMessage, isError: true)
                     }
 
-                    projectAndPromptSection
-
-                    if let task = activeTask {
-                        activeSessionCard(task)
-                        livePreviewCard(task)
-                    }
-
-                    recentActivitySection
+                    executionHostCard
+                    currentProjectCard
+                    promptComposerCard
+                    activeSessionCard
+                    currentlyWorkingOnCard
+                    liveActivityCard
+                    livePreviewCard
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.bottom, 28)
             }
             .refreshable {
                 await reloadAll()
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $isShowingNewTask) {
-            NavigationStack {
-                NewTaskView(environment: environment)
-            }
-        }
         .sheet(isPresented: $isShowingCreateProject) {
             NavigationStack {
                 CreateNewProjectView(environment: environment) { created in
@@ -140,11 +152,6 @@ struct HomeRemoteView: View {
                 ActiveLiveTasksView(environment: environment)
             }
         }
-        .sheet(isPresented: $isShowingPendingApprovals) {
-            NavigationStack {
-                PendingApprovalsView(environment: environment)
-            }
-        }
         .sheet(isPresented: $isShowingProfileManager) {
             ProfileSelectionView(environment: environment, allowDismiss: true)
         }
@@ -156,6 +163,16 @@ struct HomeRemoteView: View {
         .sheet(isPresented: $isShowingCompanion) {
             NavigationStack {
                 DesktopCompanionStatusView(environment: environment)
+            }
+        }
+        .sheet(isPresented: $isShowingSettings) {
+            NavigationStack {
+                SettingsView(viewModel: SettingsViewModel(environment: environment))
+            }
+        }
+        .sheet(isPresented: $isShowingWorkspaceSheet) {
+            NavigationStack {
+                workspaceDirectorySheet
             }
         }
         .sheet(item: Binding(
@@ -194,35 +211,30 @@ struct HomeRemoteView: View {
         }
     }
 
-    // MARK: - Header with Integrated Account / Workspace Menu (No Floating Bottom Bar)
+    // MARK: - Header & Secondary Account Menu
 
     private var homeHeader: some View {
         HStack(alignment: .center, spacing: 10) {
             Image("AppMascotLogo")
                 .resizable()
                 .scaledToFill()
-                .frame(width: 36, height: 36)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 38, height: 38)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(AppTheme.softGold.opacity(0.65), lineWidth: 1.2)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(AppTheme.softGold.opacity(0.75), lineWidth: 1.2)
                 )
-                .accessibilityLabel("Spark golden retriever emblem")
+                .accessibilityLabel("Spark emblem")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Hello, \(developerDisplayName)")
-                    .font(.system(size: 20, weight: .bold))
+                Text("SparkFlow")
+                    .font(.system(size: 19, weight: .bold))
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
-
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(isCloudWorkerOnline ? AppTheme.sakuraSuccess : AppTheme.sakuraAmber)
-                        .frame(width: 7, height: 7)
-                    Text(isCloudWorkerOnline ? "Cloud Antigravity Ready" : "Cloud VM Offline")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
+                Text("Hello, \(developerDisplayName) · \(environment.workspaceStore.activeProfile?.name ?? "Workspace")")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 8)
@@ -232,13 +244,13 @@ struct HomeRemoteView: View {
             } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "bell")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(AppTheme.textPrimary)
                         .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.88), in: Circle())
+                        .background(Color.white.opacity(0.9), in: Circle())
                         .overlay(Circle().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
 
-                    if environment.notificationStore.unreadCount > 0 || pendingApprovalsCount > 0 {
+                    if environment.notificationStore.unreadCount > 0 || environment.remoteControlStore.pendingPermissionsCount > 0 {
                         Circle()
                             .fill(AppTheme.mutedVermilion)
                             .frame(width: 8, height: 8)
@@ -251,7 +263,6 @@ struct HomeRemoteView: View {
 
             accountMenu
         }
-        .padding(.bottom, 2)
     }
 
     private var accountMenu: some View {
@@ -273,173 +284,786 @@ struct HomeRemoteView: View {
                 }
             }
 
-            Section("Workspace & Cloud") {
-                Button("Manage Workspaces…", systemImage: "person.2.crop.square.stack") {
-                    isShowingProfileManager = true
-                }
-                Button("Antigravity & GitHub…", systemImage: "link") {
+            Section("Accounts & Settings") {
+                Button("Workspace Accounts (Antigravity & GitHub)…", systemImage: "person.badge.key") {
                     isShowingConnections = true
+                }
+                Button("Manage Workspace Profiles…", systemImage: "person.2.crop.square.stack") {
+                    isShowingProfileManager = true
                 }
                 Button("Desktop Companion Sync…", systemImage: "laptopcomputer") {
                     isShowingCompanion = true
                 }
-                Button("Refresh Workspace", systemImage: "arrow.clockwise") {
-                    Task { await reloadAll() }
+                Button("Live Activities…", systemImage: "waveform.path") {
+                    isShowingLiveActivities = true
+                }
+                Button("App Settings…", systemImage: "gearshape") {
+                    isShowingSettings = true
                 }
             }
 
             Divider()
 
+            Button("Refresh Now", systemImage: "arrow.clockwise") {
+                Task { await reloadAll() }
+            }
             Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                 Task { await environment.signOutAll() }
             }
         } label: {
             HStack(spacing: 5) {
-                Text(environment.workspaceStore.activeProfile?.name ?? "Workspace")
+                Image(systemName: "person.crop.circle")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(environment.workspaceStore.activeProfile?.name ?? "Accounts")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(AppTheme.textSecondary)
+                    .font(.system(size: 9, weight: .bold))
             }
+            .foregroundStyle(AppTheme.textPrimary)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(Color.white.opacity(0.92), in: Capsule())
             .overlay(Capsule().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
         }
-        .accessibilityLabel("Account and workspace menu")
+        .accessibilityLabel("Accounts and settings menu")
     }
 
-    // MARK: - Compact Statistics Row
+    // MARK: - 1. Execution Host
 
-    private var statsRow: some View {
-        HStack(spacing: 10) {
-            StatPastelTileView(
-                count: activeCount,
-                label: "Active",
-                systemImage: "play.fill",
-                tint: AppTheme.fujiBlue,
-                background: AppTheme.accentSoft
-            )
-            .onTapGesture { isShowingLiveActivities = true }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("Active tasks: \(activeCount)")
+    private var executionHostCard: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { context in
+            let worker = primaryWorker
+            let ageSeconds = worker.map { max(0, Int(context.date.timeIntervalSince($0.lastHeartbeatAt))) } ?? 0
+            let isLive = worker.map { ($0.status == "online" || $0.status == "busy") && ageSeconds < 120 } ?? false
+            let statusLabel: String = {
+                guard let worker else { return "Not Registered" }
+                if !isLive { return "Offline" }
+                return worker.status == "busy" ? "Busy" : "Online"
+            }()
+            let statusColor: Color = {
+                if !isLive { return AppTheme.mutedVermilion }
+                return primaryWorker?.status == "busy" ? AppTheme.fujiBlue : AppTheme.sakuraSuccess
+            }()
 
-            StatPastelTileView(
-                count: completedCount,
-                label: "Completed",
-                systemImage: "checkmark",
-                tint: AppTheme.sakuraSuccess,
-                background: AppTheme.successSoft
-            )
-            .onTapGesture { environment.selectedTab = .prompts }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("Completed tasks: \(completedCount)")
+            SectionCard(padding: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Label("Execution Host", systemImage: "desktopcomputer")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(statusColor)
+                                .frame(width: 7, height: 7)
+                            Text(statusLabel)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(statusColor)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(statusColor.opacity(0.14), in: Capsule())
+                    }
 
-            StatPastelTileView(
-                count: failedCount,
-                label: "Failed",
-                systemImage: "exclamationmark",
-                tint: AppTheme.mutedVermilion,
-                background: AppTheme.dangerSoft
-            )
-            .onTapGesture { environment.selectedTab = .prompts }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("Failed tasks: \(failedCount)")
-        }
-    }
+                    if let worker {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(worker.name)
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text(hostMetadataLine(worker, ageSeconds: ageSeconds, isLive: isLive))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                            Spacer()
+                            if let acct = activeAntigravity {
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(acct.accountIdentity)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Text(acct.authStatus == .connected ? "Google OAuth Ready" : acct.authStatus.displayLabel)
+                                        .font(.caption2)
+                                        .foregroundStyle(acct.authStatus == .connected ? AppTheme.sakuraSuccess : AppTheme.mutedVermilion)
+                                }
+                            }
+                        }
 
-    // MARK: - Primary & Secondary CTAs (Consistent Dimensions)
-
-    private var primaryActionButtons: some View {
-        VStack(spacing: 10) {
-            InkPillButton(title: "New Task", trailingSymbol: "sparkles") {
-                isShowingNewTask = true
-            }
-            .accessibilityLabel("New Task")
-
-            Button {
-                isShowingCreateProject = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("Create New Project on GitHub")
-                        .font(.system(size: 15, weight: .semibold))
-                }
-                .foregroundStyle(AppTheme.inkBlack)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(Color.white.opacity(0.95), in: Capsule())
-                .overlay(Capsule().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Create New Project on GitHub")
-        }
-    }
-
-    // MARK: - Compact Quick Access Strip
-
-    private var quickAccessStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                quickPill(
-                    title: "Approvals (\(pendingApprovalsCount))",
-                    systemImage: "checkmark.shield",
-                    tint: AppTheme.mutedVermilion
-                ) {
-                    if environment.remoteControlStore.pendingPermissionsCount > 0 {
-                        environment.selectedTab = .permissions
+                        if !isLive || activeAntigravity?.authStatus != .connected {
+                            HStack {
+                                Text(!isLive ? "Worker heartbeat timed out. Confirm your laptop is awake and windows-host.mjs is running." : "Antigravity account needs validation.")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.mutedVermilion)
+                                Spacer()
+                                Button("Reconnect") {
+                                    Task {
+                                        if let acct = activeAntigravity {
+                                            _ = try? await environment.workspaceStore.validateAntigravity(accountID: acct.id)
+                                        }
+                                        await reloadAll()
+                                    }
+                                }
+                                .font(.caption2.weight(.bold))
+                                .buttonStyle(.bordered)
+                            }
+                        }
                     } else {
-                        isShowingPendingApprovals = true
+                        HStack {
+                            Text("Start windows-host.mjs on your Windows laptop to register your Antigravity ACP host.")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Spacer()
+                            Button("Refresh") {
+                                Task { await reloadAll() }
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .buttonStyle(.bordered)
+                        }
                     }
                 }
-
-                quickPill(
-                    title: usageSummaryTitle,
-                    systemImage: "gauge.with.dots.needle.33percent",
-                    tint: AppTheme.softGold
-                ) {
-                    environment.selectedTab = .usage
-                }
-
-                quickPill(
-                    title: "Live Activities",
-                    systemImage: "waveform.path",
-                    tint: AppTheme.fujiBlue
-                ) {
-                    isShowingLiveActivities = true
-                }
             }
-            .padding(.vertical, 1)
         }
     }
 
-    private var usageSummaryTitle: String {
-        if let pct = environment.aiUsageStore.antigravityUsage.verifiedPercentage {
-            return "AI Usage \(pct)%"
-        }
-        return "AI Usage"
+    private func hostMetadataLine(_ worker: CloudWorkerRecord, ageSeconds: Int, isLive: Bool) -> String {
+        let runner = worker.capabilities?.runner?.uppercased() ?? "ACP"
+        let platform = worker.capabilities?.platform ?? worker.workerKind
+        let heartbeatText = formatRelativeSeconds(ageSeconds)
+        return isLive
+            ? "\(runner) · \(platform) · Heartbeat \(heartbeatText)"
+            : "\(runner) · \(platform) · Last seen \(heartbeatText)"
     }
 
-    private func quickPill(title: String, systemImage: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(title)
+    // MARK: - 2. Current Project / Local Workspace (GitHub Optional)
+
+    private var currentProjectCard: some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Current Project", systemImage: "folder.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Spacer()
+
+                    Button("All (\(max(workspaces.count, environment.repositories.count)))") {
+                        isShowingWorkspaceSheet = true
+                    }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
+                    .foregroundStyle(AppTheme.mutedVermilion)
+
+                    Button {
+                        isShowingCreateProject = true
+                    } label: {
+                        Image(systemName: "plus.circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.inkBlack)
+                    }
+                    .accessibilityLabel("Create new project")
+                }
+
+                if let ws = selectedWorkspace {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .center) {
+                            projectSelectorMenu(currentLabel: ws.displayName)
+                            Spacer()
+                            if let fw = ws.framework, !fw.isEmpty {
+                                Text(fw)
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(AppTheme.subtleSurface, in: Capsule())
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                            Text(ws.isDirty == true ? "Modified" : "Clean")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background((ws.isDirty == true ? AppTheme.warningSoft : AppTheme.successSoft), in: Capsule())
+                                .foregroundStyle(ws.isDirty == true ? AppTheme.warning : AppTheme.sakuraSuccess)
+                        }
+
+                        Text(ws.workspacePath)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(2)
+
+                        HStack(spacing: 10) {
+                            Label(ws.currentBranch, systemImage: "arrow.triangle.branch")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+
+                            if let remote = ws.gitRemoteURL, !remote.isEmpty {
+                                Label("Git Remote", systemImage: "link")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.fujiBlue)
+                            } else {
+                                Text("Local Workspace (GitHub optional)")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textMuted)
+                            }
+                        }
+                    }
+                } else if let repo = selectedRepo {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            projectSelectorMenu(currentLabel: repo.fullName)
+                            Spacer()
+                            Text(repo.framework.rawValue)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(AppTheme.subtleSurface, in: Capsule())
+                        }
+                        Label(repo.defaultBranch, systemImage: "arrow.triangle.branch")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                } else {
+                    HStack {
+                        Text("No local workspaces discovered yet on your Windows host. Ensure windows-host.mjs is running or create a new project.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                    }
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.92), in: Capsule())
-            .overlay(Capsule().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
+        }
+    }
+
+    private func projectSelectorMenu(currentLabel: String) -> some View {
+        Menu {
+            if !workspaces.isEmpty {
+                Section("Windows Local Workspaces") {
+                    ForEach(workspaces) { ws in
+                        Button {
+                            selectedWorkspaceID = ws.id
+                            if let linkedRepoID = ws.repositoryID {
+                                selectedRepoID = linkedRepoID
+                            }
+                        } label: {
+                            HStack {
+                                Text("\(ws.displayName) (\(ws.currentBranch))")
+                                if ws.id == selectedWorkspace?.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !environment.repositories.isEmpty {
+                Section("GitHub Repositories") {
+                    ForEach(environment.repositories) { repo in
+                        Button {
+                            selectedRepoID = repo.id
+                            selectedWorkspaceID = workspaces.first(where: { $0.repositoryID == repo.id })?.id
+                        } label: {
+                            HStack {
+                                Text(repo.fullName)
+                                if repo.id == selectedRepo?.id && selectedWorkspace == nil {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(currentLabel)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(AppTheme.textMuted)
+            }
         }
         .buttonStyle(.plain)
     }
+
+    // MARK: - 3. Prompt Composer (Primary Action)
+
+    private var promptComposerCard: some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Send Coding Instruction")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Text("Antigravity ACP")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.mutedVermilion)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(AppTheme.softBlush, in: Capsule())
+                }
+
+                TextField(
+                    selectedWorkspace != nil
+                        ? "Tell Antigravity what to inspect or build in \(selectedWorkspace!.displayName)…"
+                        : "Select a workspace or repository above…",
+                    text: $promptDraft,
+                    axis: .vertical
+                )
+                .lineLimit(2...5)
+                .font(.subheadline)
+                .padding(12)
+                .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            await speechService.toggleRecording { transcript in
+                                promptDraft = transcript
+                            }
+                        }
+                    } label: {
+                        Label(speechService.isRecording ? "Stop" : "Voice", systemImage: speechService.isRecording ? "stop.circle.fill" : "mic.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(speechService.isRecording ? AppTheme.mutedVermilion : AppTheme.textPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(AppTheme.subtleSurface, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    InkPillButton(
+                        title: isSubmitting ? "Dispatching…" : "Run in Antigravity",
+                        trailingSymbol: "arrow.up.circle.fill",
+                        isDisabled: !hasTargetProject || promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting
+                    ) {
+                        Task { await submitPromptFromHome() }
+                    }
+                }
+
+                if let speechErr = speechService.errorMessage {
+                    Text(speechErr)
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.danger)
+                }
+            }
+        }
+    }
+
+    // MARK: - 4. Active Session
+
+    private var activeSessionCard: some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Active Session", systemImage: "sparkles")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Spacer()
+                    if let task = activeTask {
+                        StatusBadge(status: task.status, compact: true)
+                    } else {
+                        Text("Idle")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textMuted)
+                    }
+                }
+
+                if let task = activeTask {
+                    Text("#\(task.displayNumber) · \(task.title)")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(2)
+
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        let elapsed = max(0, Int(ctx.date.timeIntervalSince(task.createdAt)))
+                        HStack(spacing: 8) {
+                            Text("Started \(task.createdAt.formatted(date: .omitted, time: .shortened))")
+                            Text("·")
+                            Text("Elapsed \(formatElapsed(elapsed))")
+                            if let sessionID = task.antigravitySessionID {
+                                Text("·")
+                                Text("ACP \(String(sessionID.prefix(8)))")
+                                    .font(.caption2.monospaced())
+                            }
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    }
+
+                    if let path = task.acpCwd ?? task.localWorkspacePath {
+                        Text(path)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(AppTheme.textMuted)
+                            .lineLimit(1)
+                    }
+
+                    ProgressView(value: min(max(task.progress, 0), 1))
+                        .tint(task.status == .failed ? AppTheme.mutedVermilion : AppTheme.inkButton)
+
+                    if let explanation = task.agentExplanation, !explanation.isEmpty {
+                        Text(explanation)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .lineLimit(3)
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    if let err = task.errorMessage, !err.isEmpty {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.mutedVermilion)
+                    }
+
+                    HStack(spacing: 8) {
+                        if task.status.isActiveExecution {
+                            Button("Pause") {
+                                Task {
+                                    try? await environment.remoteControlStore.pauseTask(taskID: task.id)
+                                    await reloadAll()
+                                }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                        } else if task.status == .paused || task.isPaused {
+                            Button("Resume") {
+                                Task {
+                                    try? await environment.remoteControlStore.resumeTask(taskID: task.id)
+                                    await reloadAll()
+                                }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderedProminent)
+                            .tint(AppTheme.inkButton)
+                        }
+
+                        Button("Inspect Session") {
+                            detailTaskID = task.id
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+
+                        if !task.changedFiles.isEmpty {
+                            Button("Diffs (\(task.changedFiles.count))") {
+                                diffTask = task
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                        }
+
+                        if task.status == .reviewRequired && task.githubConnectionID != nil {
+                            Button("Push Branch") {
+                                isConfirmingPush = true
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderedProminent)
+                            .tint(AppTheme.sakuraSuccess)
+                        }
+                    }
+                } else {
+                    Text("No active Antigravity task right now. Send an instruction above to start a remote ACP session.")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+        }
+    }
+
+    // MARK: - 5. Currently Working On (Honest Real-Time File Visibility)
+
+    private var currentlyWorkingOnCard: some View {
+        let ws = selectedWorkspace
+        let changedSummary = ws?.changedFilesSummary ?? []
+        let recentEvents = ws?.recentFileEvents ?? []
+
+        return SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Currently Working On", systemImage: "doc.text.magnifyingglass")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Spacer()
+                    if let ts = ws?.lastAgentAt ?? ws?.recentlyModifiedAt {
+                        Text(ts.formatted(date: .omitted, time: .shortened))
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textMuted)
+                    }
+                }
+
+                // Explicit distinction between Active Editor, Last Agent File, and Recently Modified File
+                VStack(alignment: .leading, spacing: 7) {
+                    fileSignalRow(
+                        label: "Active Editor Tab",
+                        value: ws?.activeEditorFile ?? "Unavailable — Antigravity ACP/CLI does not expose focused IDE tab",
+                        isAvailable: ws?.activeEditorFile != nil
+                    )
+
+                    fileSignalRow(
+                        label: "Last Agent-Accessed File",
+                        value: ws?.lastAgentFile.map { file in
+                            let act = ws?.lastAgentAction ?? "accessed"
+                            return "\(file) (\(act))"
+                        } ?? "No agent file access recorded yet",
+                        isAvailable: ws?.lastAgentFile != nil
+                    )
+
+                    fileSignalRow(
+                        label: "Recently Modified File",
+                        value: ws?.recentlyModifiedFile ?? "No recent file modification detected",
+                        isAvailable: ws?.recentlyModifiedFile != nil
+                    )
+                }
+
+                if !recentEvents.isEmpty {
+                    Divider()
+                    Text("Recent File Activity")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+
+                    ForEach(recentEvents.prefix(5)) { evt in
+                        HStack(spacing: 8) {
+                            Text(evt.action.uppercased())
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(evt.source == "acp" ? AppTheme.softBlush : AppTheme.subtleSurface, in: Capsule())
+                                .foregroundStyle(evt.source == "acp" ? AppTheme.mutedVermilion : AppTheme.textSecondary)
+                            Text(evt.filePath)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(evt.source)
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textMuted)
+                        }
+                    }
+                } else if !changedSummary.isEmpty {
+                    Divider()
+                    Text("Git Working Tree Changes (\(changedSummary.count))")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+
+                    ForEach(changedSummary.prefix(5)) { item in
+                        HStack(spacing: 8) {
+                            Text(item.status)
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(AppTheme.mutedVermilion)
+                            Text(item.path)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func fileSignalRow(label: String, value: String, isAvailable: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(AppTheme.textMuted)
+            Text(value)
+                .font(isAvailable ? .caption.monospaced() : .caption2)
+                .foregroundStyle(isAvailable ? AppTheme.textPrimary : AppTheme.textSecondary)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(9)
+        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    // MARK: - 6. Live Activity (ACP Plans, Tool Calls, Terminal Output, Errors)
+
+    private var liveActivityCard: some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Live Activity", systemImage: "terminal")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Spacer()
+                    if let task = activeTask {
+                        Button("Full Logs") {
+                            detailTaskID = task.id
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.mutedVermilion)
+                    }
+                }
+
+                if let task = activeTask, !task.logs.isEmpty {
+                    ForEach(task.logs.suffix(6).reversed()) { entry in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(entry.entryKind.rawValue.uppercased())
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(logBadgeColor(entry.severity).opacity(0.14), in: Capsule())
+                                .foregroundStyle(logBadgeColor(entry.severity))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.message)
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .lineLimit(3)
+                                Text(entry.timestamp.formatted(date: .omitted, time: .standard))
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textMuted)
+                            }
+                        }
+                    }
+                } else {
+                    Text("ACP plans, tool calls, terminal output, and errors will stream here automatically when a task runs.")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+        }
+    }
+
+    // MARK: - 7. Live Preview (Strictly Verified Non-Localhost HTTPS URLs Only)
+
+    private var livePreviewCard: some View {
+        let verifiedTaskURL = activeTask?.preview?.url.flatMap { url -> URL? in
+            guard url.scheme?.lowercased() == "https",
+                  let host = url.host?.lowercased(),
+                  !["localhost", "127.0.0.1", "0.0.0.0", "::1"].contains(host),
+                  !host.hasSuffix(".local") else { return nil }
+            return url
+        }
+        let previewURL = verifiedTaskURL ?? selectedWorkspace?.verifiedPreviewURL
+
+        return SectionCard(padding: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Live Preview", systemImage: "safari")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+
+                    if let previewURL {
+                        Text(previewURL.absoluteString)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(AppTheme.fujiBlue)
+                            .lineLimit(1)
+                    } else if let buildErr = activeTask?.preview?.buildErrorMessage, !buildErr.isEmpty {
+                        Text(buildErr)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(2)
+                    } else {
+                        Text("Unavailable — no verified HTTPS preview deployment active for this project.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+
+                Spacer()
+
+                if let previewURL {
+                    Button("Open") {
+                        if let task = activeTask, task.preview?.url != nil {
+                            previewTaskID = task.id
+                        } else {
+                            openURL(previewURL)
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .tint(AppTheme.inkButton)
+                }
+            }
+        }
+    }
+
+    // MARK: - Workspace Directory Sheet
+
+    private var workspaceDirectorySheet: some View {
+        List {
+            if !workspaces.isEmpty {
+                Section("Discovered Windows Workspaces") {
+                    ForEach(workspaces) { ws in
+                        Button {
+                            selectedWorkspaceID = ws.id
+                            if let linkedRepo = ws.repositoryID {
+                                selectedRepoID = linkedRepo
+                            }
+                            isShowingWorkspaceSheet = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(ws.displayName)
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Spacer()
+                                    if ws.id == selectedWorkspace?.id {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(AppTheme.sakuraSuccess)
+                                    }
+                                }
+                                Text(ws.workspacePath)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                HStack(spacing: 10) {
+                                    Label(ws.currentBranch, systemImage: "arrow.triangle.branch")
+                                    if let fw = ws.framework {
+                                        Text(fw)
+                                    }
+                                    Text(ws.isDirty == true ? "Uncommitted changes" : "Clean")
+                                        .foregroundStyle(ws.isDirty == true ? AppTheme.warning : AppTheme.sakuraSuccess)
+                                }
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textMuted)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !environment.repositories.isEmpty {
+                Section("Connected GitHub Repositories") {
+                    ForEach(environment.repositories) { repo in
+                        Button {
+                            selectedRepoID = repo.id
+                            selectedWorkspaceID = workspaces.first(where: { $0.repositoryID == repo.id })?.id
+                            isShowingWorkspaceSheet = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(repo.fullName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text("\(repo.framework.rawValue) · \(repo.defaultBranch)")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Button("Create New GitHub Project", systemImage: "folder.badge.plus") {
+                    isShowingWorkspaceSheet = false
+                    isShowingCreateProject = true
+                }
+                Button("Manage GitHub & Antigravity Connections", systemImage: "link") {
+                    isShowingWorkspaceSheet = false
+                    isShowingConnections = true
+                }
+            }
+        }
+        .navigationTitle("Projects & Workspaces")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { isShowingWorkspaceSheet = false }
+            }
+        }
+    }
+
+    // MARK: - Helpers & Actions
 
     private var pendingPermissionBanner: some View {
         Button {
@@ -453,7 +1077,7 @@ struct HomeRemoteView: View {
                     Text("\(environment.remoteControlStore.pendingPermissionsCount) Permission Request(s) Waiting")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.textPrimary)
-                    Text("Tap to review exact command and ACCEPT or REJECT.")
+                    Text("Tap to inspect command and Approve or Reject.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
@@ -472,299 +1096,6 @@ struct HomeRemoteView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Compact Project & Direct Cloud Prompt Composer
-
-    private var projectAndPromptSection: some View {
-        SectionCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    if environment.repositories.isEmpty {
-                        Text("No GitHub repository synced")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    } else {
-                        Menu {
-                            ForEach(environment.repositories) { repo in
-                                Button(repo.fullName) {
-                                    selectedRepoID = repo.id
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "folder.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.mutedVermilion)
-                                Text(selectedRepo?.fullName ?? "Select Repository")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.down")
-                                    .font(.caption2)
-                                    .foregroundStyle(AppTheme.textMuted)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Spacer()
-
-                    Button {
-                        Task { await syncRepositories() }
-                    } label: {
-                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Sync GitHub repositories")
-                }
-
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Send quick instruction to Antigravity…", text: $promptDraft, axis: .vertical)
-                        .lineLimit(1...4)
-                        .font(.subheadline)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                    Button {
-                        Task {
-                            await speechService.toggleRecording { transcript in
-                                promptDraft = transcript
-                            }
-                        }
-                    } label: {
-                        Image(systemName: speechService.isRecording ? "stop.circle.fill" : "mic.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(speechService.isRecording ? AppTheme.mutedVermilion : AppTheme.textSecondary)
-                            .frame(width: 36, height: 36)
-                            .background(AppTheme.subtleSurface, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(speechService.isRecording ? "Stop voice input" : "Voice input")
-
-                    Button {
-                        Task { await submitPromptFromHome() }
-                    } label: {
-                        Image(systemName: isSubmitting ? "hourglass" : "arrow.up")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(
-                                (selectedRepo == nil || promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
-                                    ? AppTheme.textMuted
-                                    : AppTheme.inkButton,
-                                in: Circle()
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(selectedRepo == nil || promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
-                    .accessibilityLabel("Send prompt to Antigravity")
-                }
-
-                if let speechErr = speechService.errorMessage {
-                    Text(speechErr)
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.danger)
-                }
-            }
-        }
-    }
-
-    // MARK: - Active Session & Live Preview
-
-    private func activeSessionCard(_ task: AgentTask) -> some View {
-        SectionCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Active Session")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Spacer()
-                    StatusBadge(status: task.status, compact: true)
-                }
-
-                Text("#\(task.displayNumber) · \(task.title)")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(2)
-
-                Text("\(task.repositoryName) · \(task.featureBranch)")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .lineLimit(1)
-
-                if let explanation = task.agentExplanation, !explanation.isEmpty {
-                    Text(explanation)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .lineLimit(3)
-                        .padding(9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-
-                if let err = task.errorMessage, !err.isEmpty {
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.mutedVermilion)
-                }
-
-                HStack(spacing: 8) {
-                    if task.status.isActiveExecution {
-                        Button("Pause") {
-                            Task {
-                                try? await environment.remoteControlStore.pauseTask(taskID: task.id)
-                                await reloadAll()
-                            }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.bordered)
-                    } else if task.status == .paused || task.isPaused {
-                        Button("Resume") {
-                            Task {
-                                try? await environment.remoteControlStore.resumeTask(taskID: task.id)
-                                await reloadAll()
-                            }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.borderedProminent)
-                        .tint(AppTheme.inkButton)
-                    }
-
-                    if !task.changedFiles.isEmpty {
-                        Button("Diffs (\(task.changedFiles.count))") {
-                            diffTask = task
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.bordered)
-                    }
-
-                    Button("Details") {
-                        detailTaskID = task.id
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-
-                    if task.status == .reviewRequired {
-                        Button("Approve") {
-                            isConfirmingPush = true
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.borderedProminent)
-                        .tint(AppTheme.sakuraSuccess)
-                    }
-                }
-            }
-        }
-    }
-
-    private func livePreviewCard(_ task: AgentTask) -> some View {
-        let isNativeIOS = selectedRepo?.framework == .swift || task.preview?.framework == .swift
-        return SectionCard(padding: 14) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(isNativeIOS ? "iOS Build & Tests" : "Live Cloud Preview")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(AppTheme.textPrimary)
-
-                    if isNativeIOS {
-                        Text(task.preview?.buildErrorMessage ?? "Native iOS build & test status synced from worker.")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .lineLimit(2)
-                    } else if let preview = task.preview, let url = preview.url {
-                        Text(url.absoluteString)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(AppTheme.accent)
-                            .lineLimit(1)
-                    } else if let buildErr = task.preview?.buildErrorMessage {
-                        Text(buildErr)
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.mutedVermilion)
-                            .lineLimit(2)
-                    } else {
-                        Text("Cloud preview URL will appear once deployed.")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                }
-
-                Spacer()
-
-                if !isNativeIOS, task.preview?.url != nil {
-                    Button {
-                        previewTaskID = task.id
-                    } label: {
-                        Label("Open", systemImage: "safari")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(AppTheme.inkButton)
-                }
-            }
-        }
-    }
-
-    // MARK: - Recent Activity (Clean Compact Spark Empty State)
-
-    private var recentActivitySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Recent Activity")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                Spacer()
-                if !tasks.isEmpty {
-                    Button("See all") {
-                        environment.selectedTab = .prompts
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.mutedVermilion)
-                }
-            }
-
-            if tasks.isEmpty {
-                SectionCard(padding: 14) {
-                    HStack(spacing: 12) {
-                        Image("AppMascotLogo")
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 38, height: 38)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(AppTheme.softGold.opacity(0.6), lineWidth: 1)
-                            )
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("No recent activity yet")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(AppTheme.textPrimary)
-                            Text("Start a New Task or send a prompt above to track live Antigravity edits and previews.")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            } else {
-                VStack(spacing: 10) {
-                    ForEach(tasks.prefix(4)) { task in
-                        Button {
-                            detailTaskID = task.id
-                        } label: {
-                            TaskSummaryRowView(task: task)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Actions
-
     private func statusBanner(_ text: String, isError: Bool) -> some View {
         Text(text)
             .font(.caption.weight(.medium))
@@ -777,28 +1108,38 @@ struct HomeRemoteView: View {
             )
     }
 
+    private func logBadgeColor(_ severity: LogSeverity) -> Color {
+        switch severity {
+        case .pass: return AppTheme.sakuraSuccess
+        case .warning: return AppTheme.warning
+        case .error: return AppTheme.mutedVermilion
+        case .step: return AppTheme.fujiBlue
+        case .info: return AppTheme.textSecondary
+        }
+    }
+
+    private func formatRelativeSeconds(_ seconds: Int) -> String {
+        if seconds < 5 { return "just now" }
+        if seconds < 60 { return "\(seconds)s ago" }
+        let mins = seconds / 60
+        if mins < 60 { return "\(mins)m ago" }
+        return "\(mins / 60)h ago"
+    }
+
+    private func formatElapsed(_ seconds: Int) -> String {
+        let mins = seconds / 60
+        let secs = seconds % 60
+        return mins > 0 ? "\(mins)m \(secs)s" : "\(secs)s"
+    }
+
     private func reloadAll() async {
         isRefreshing = true
         defer { isRefreshing = false }
         await environment.reloadActiveWorkspaceData()
-        if let activeID = activeTask?.id {
-            _ = try? await environment.taskService.fetchTask(id: activeID)
-        }
-    }
-
-    private func syncRepositories() async {
-        errorMessage = nil
-        do {
-            let synced = try await environment.repositoryService.refreshRepositories()
-            environment.repositories = synced
-            feedbackMessage = "Synced \(synced.count) repository(s) from GitHub."
-        } catch {
-            errorMessage = error.localizedDescription
-        }
     }
 
     private func submitPromptFromHome() async {
-        guard let repo = selectedRepo else { return }
+        guard hasTargetProject else { return }
         let trimmed = promptDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         speechService.stopRecording()
@@ -811,22 +1152,23 @@ struct HomeRemoteView: View {
         do {
             let created = try await environment.taskService.submitNewTask(
                 NewTaskSubmission(
-                    repository: repo,
+                    repository: selectedRepo,
+                    localWorkspace: selectedWorkspace,
                     providerKind: .antigravitySDK,
                     selectedModel: "agy-pro-default",
                     prompt: trimmed,
-                    baseBranch: repo.defaultBranch,
+                    baseBranch: selectedWorkspace?.currentBranch ?? selectedRepo?.defaultBranch ?? "main",
                     autoFallbackEnabled: false,
                     workspaceProfileID: environment.workspaceStore.activeProfile?.id,
                     antigravityAccountID: environment.workspaceStore.activeAntigravityAccount?.id,
-                    githubConnectionID: repo.githubConnectionID ?? environment.workspaceStore.activeGitHubConnection?.id,
+                    githubConnectionID: selectedRepo?.githubConnectionID ?? environment.workspaceStore.activeGitHubConnection?.id,
                     executionTarget: .containerWorker
                 )
             )
             promptDraft = ""
             selectedTaskID = created.id
             environment.selectedTaskIDForNavigation = created.id
-            feedbackMessage = "Task #\(created.displayNumber) dispatched to cloud Antigravity."
+            feedbackMessage = "Task #\(created.displayNumber) dispatched to \(primaryWorker?.name ?? "Antigravity ACP")."
             await reloadAll()
         } catch {
             errorMessage = error.localizedDescription

@@ -11,6 +11,7 @@ import {
   loadProjectInstructions,
 } from "./project-inspector.mjs";
 import {
+  collectLocalWorkspaceChanges,
   collectWorkingTreeChanges,
   commitWorkingTree,
   prepareIsolatedWorkspace,
@@ -81,9 +82,13 @@ export async function executeWorkerTask({
   try {
     // 1. Receive task securely
     const bundle = await supabaseClient.fetchTaskBundle(taskId);
-    const { task, repository, installation, messages, queuedPrompts, pendingPermissions, projectMemory, antigravityCredentials, githubToken } = bundle;
+    const { task, repository, localWorkspace, installation, messages, queuedPrompts, pendingPermissions, projectMemory, antigravityCredentials, githubToken } = bundle;
     if (antigravityCredentials?.secret) secretRedactionList.push(String(antigravityCredentials.secret));
+    const localTargetPath = task.local_workspace_path || localWorkspace?.workspace_path || null;
+    const hasRemoteRepo = Boolean(repository && (repository.clone_url || (repository.owner && repository.name)));
+    const isDirectLocalWorkspace = Boolean(localTargetPath && (!hasRemoteRepo || action === "start" || task.execution_target === "container_worker"));
     persistWorkspace =
+      isDirectLocalWorkspace ||
       process.env.AGENTHUB_PERSIST_WORKSPACES === "true" ||
       antigravityCredentials?.auth_mode === "agy_cli_session" ||
       Boolean(task.acp_cwd);
@@ -102,43 +107,59 @@ export async function executeWorkerTask({
     }
     if (accessToken) secretRedactionList.push(accessToken);
 
-    const cloneUrl = repository.clone_url ?? `https://github.com/${repository.owner}/${repository.name}.git`;
+    const cloneUrl = hasRemoteRepo
+      ? (repository.clone_url ?? `https://github.com/${repository.owner}/${repository.name}.git`)
+      : null;
 
     await supabaseClient.emitCallback(
       {
         task_id: taskId,
         status: "STARTING",
         progress: 0.12,
-        logs: [{ stage: "STARTING", severity: "STEP", message: `Worker started (${action}) in isolated environment.` }],
+        logs: [{ stage: "STARTING", severity: "STEP", message: `Worker started (${action}) in ${localTargetPath ? "local Windows workspace" : "isolated environment"}.` }],
       },
       secretRedactionList,
     );
 
     if (await abortIfCancelled()) return { status: "CANCELLED" };
 
-    // 3. Clone & prepare isolated workspace + feature branch
+    // 3. Prepare workspace + branch (either direct local workspace or isolated GitHub clone)
     await supabaseClient.emitCallback(
       {
         task_id: taskId,
         status: "CLONING",
         progress: 0.24,
-        logs: [{ stage: "CLONING", severity: "STEP", message: `Preparing ${task.repository_name} on branch ${task.feature_branch}` }],
+        logs: [{ stage: "CLONING", severity: "STEP", message: localTargetPath && !hasRemoteRepo ? `Opening local workspace ${localTargetPath}` : `Preparing ${task.repository_name} on branch ${task.feature_branch}` }],
       },
       secretRedactionList,
     );
 
     const isRevisionOrPush = ["revise", "retry", "recover", "answer_question", "rollback", "push", "create_pr"].includes(action);
-    const prep = await workspaceOps.prepareIsolatedWorkspace({
-      workspaceRoot,
-      taskId,
-      cloneUrl,
-      baseBranch: task.base_branch,
-      featureBranch: task.feature_branch,
-      isRevision: isRevisionOrPush,
-      preserveExistingWorkspace: persistWorkspace,
-      accessToken,
-    });
-    workspaceDir = prep.workspaceDir;
+    let prep = { workspaceDir: null, baseSha: null, mergeBaseSha: null, checkedOutExisting: false };
+    if (isDirectLocalWorkspace && localTargetPath && !hasRemoteRepo) {
+      const resolvedLocal = path.resolve(localTargetPath);
+      const stat = await fs.stat(resolvedLocal).catch(() => null);
+      if (!stat || !stat.isDirectory()) {
+        throw new Error(`Local workspace directory not found on host: ${resolvedLocal}`);
+      }
+      prep.workspaceDir = resolvedLocal;
+      workspaceDir = resolvedLocal;
+    } else {
+      if (!cloneUrl) {
+        throw new Error("Task has neither a GitHub repository clone URL nor a local workspace path.");
+      }
+      prep = await workspaceOps.prepareIsolatedWorkspace({
+        workspaceRoot,
+        taskId,
+        cloneUrl,
+        baseBranch: task.base_branch,
+        featureBranch: task.feature_branch,
+        isRevision: isRevisionOrPush,
+        preserveExistingWorkspace: persistWorkspace,
+        accessToken,
+      });
+      workspaceDir = prep.workspaceDir;
+    }
 
     if (action === "rollback") {
       const rb = await (workspaceOps.rollbackFeatureBranch ?? rollbackFeatureBranch)({
@@ -164,6 +185,7 @@ export async function executeWorkerTask({
 
     // Handle Push & PR creation actions explicitly
     if (action === "push") {
+      if (!cloneUrl) throw new Error("Connect a GitHub repository before pushing feature branches.");
       await supabaseClient.emitCallback({ task_id: taskId, status: "PUSHING", progress: 0.90 }, secretRedactionList);
       const pushRes = await workspaceOps.pushFeatureBranch({
         workspaceDir,
@@ -186,7 +208,7 @@ export async function executeWorkerTask({
     }
 
     if (action === "create_pr") {
-      if (!accessToken) throw new Error("GitHub App installation token is required to create a PR.");
+      if (!hasRemoteRepo || !accessToken) throw new Error("GitHub connection is required to create a Pull Request.");
       const pr = await createPrFn({
         owner: repository.owner,
         repo: repository.name,
@@ -386,6 +408,21 @@ export async function executeWorkerTask({
             },
           };
         },
+        onFileActivity: async (fa) => {
+          await supabaseClient.emitCallback(
+            {
+              task_id: taskId,
+              file_activity: {
+                workspace_path: workspaceDir,
+                file_path: fa.file_path,
+                action: fa.action,
+                source: fa.source || "acp",
+                at: fa.at,
+              },
+            },
+            secretRedactionList,
+          ).catch(() => {});
+        },
         onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
       });
     } catch (primaryError) {
@@ -434,7 +471,22 @@ export async function executeWorkerTask({
           messages,
           repoFiles,
           frameworkInfo,
-          onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
+          onFileActivity: async (fa) => {
+          await supabaseClient.emitCallback(
+            {
+              task_id: taskId,
+              file_activity: {
+                workspace_path: workspaceDir,
+                file_path: fa.file_path,
+                action: fa.action,
+                source: fa.source || "acp",
+                at: fa.at,
+              },
+            },
+            secretRedactionList,
+          ).catch(() => {});
+        },
+        onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
         });
       } else {
         throw primaryError;
@@ -466,8 +518,11 @@ export async function executeWorkerTask({
       ? await applyEditsSafely(workspaceDir, providerResult.edits)
       : [];
     const summariesByPath = Object.fromEntries(applied.map((a) => [a.path, a.summary]));
+    const collectLocalOnly = isDirectLocalWorkspace && !hasRemoteRepo;
     const diffBase = prep.mergeBaseSha ?? prep.baseSha;
-    let changedFiles = await workspaceOps.collectWorkingTreeChanges(workspaceDir, diffBase, summariesByPath);
+    let changedFiles = collectLocalOnly
+      ? await collectLocalWorkspaceChanges(workspaceDir, summariesByPath)
+      : await workspaceOps.collectWorkingTreeChanges(workspaceDir, diffBase, summariesByPath);
 
     // 7 & 8. Install dependencies + run lint, build, and automated tests (with 1 auto-repair pass on failure)
     await supabaseClient.emitCallback(
@@ -508,25 +563,44 @@ export async function executeWorkerTask({
         frameworkInfo,
         antigravityAuth: antigravityCredentials,
         isolatedHome,
+        onFileActivity: async (fa) => {
+          await supabaseClient.emitCallback(
+            {
+              task_id: taskId,
+              file_activity: {
+                workspace_path: workspaceDir,
+                file_path: fa.file_path,
+                action: fa.action,
+                source: fa.source || "acp",
+                at: fa.at,
+              },
+            },
+            secretRedactionList,
+          ).catch(() => {});
+        },
         onLog: async (severity, msg, kind = "log", metadata = {}) => log("CODING", severity, msg, kind, metadata),
       });
       if (Array.isArray(repairResult.edits) && repairResult.edits.length > 0) {
         await applyEditsSafely(workspaceDir, repairResult.edits);
       }
-      changedFiles = await workspaceOps.collectWorkingTreeChanges(workspaceDir, diffBase, summariesByPath);
+      changedFiles = collectLocalOnly
+        ? await collectLocalWorkspaceChanges(workspaceDir, summariesByPath)
+        : await workspaceOps.collectWorkingTreeChanges(workspaceDir, diffBase, summariesByPath);
       testSummary = await verifyFn(workspaceDir, frameworkInfo, {
         onLog: async (severity, msg) => log("TESTING", severity, msg),
         secrets: secretRedactionList,
       });
     }
 
-    // 10a. Commit changes locally on feature branch; push only when authorized (or ephemeral CI runner saves feature branch)
-    const commitRes = await workspaceOps.commitWorkingTree(
-      workspaceDir,
-      `agenthub: ${task.title} (rev ${task.revision_count ?? 1})`,
-    );
+    // 10a. Commit changes locally on feature branch (skip blind auto-commit on existing user local workspaces so uncommitted work is never overwritten)
+    const commitRes = collectLocalOnly
+      ? { committed: false, commitSha: null }
+      : await workspaceOps.commitWorkingTree(
+          workspaceDir,
+          `agenthub: ${task.title} (rev ${task.revision_count ?? 1})`,
+        );
     const shouldPushFeatureBranch =
-      Boolean(accessToken && commitRes.committed) &&
+      Boolean(cloneUrl && accessToken && commitRes.committed) &&
       (task.authorize_push === true || task.execution_target !== "container_worker");
     if (shouldPushFeatureBranch) {
       await workspaceOps.pushFeatureBranch({
@@ -553,13 +627,27 @@ export async function executeWorkerTask({
       secretRedactionList,
     );
 
-    const preview = await previewFn({
-      workspaceDir,
-      task,
-      frameworkInfo,
-      buildPassed: testSummary.build_passed,
-      failureOutput: testSummary.failureOutput,
-    });
+    const preview = collectLocalOnly && !process.env.VERCEL_TOKEN && !process.env.AGENTHUB_VERCEL_TOKEN
+      ? {
+          status: "NOT_APPLICABLE",
+          url: null,
+          deployment_id: null,
+          provider: "local",
+          framework: frameworkInfo.framework,
+          build_command: frameworkInfo.buildCommand ?? "",
+          start_command: frameworkInfo.startCommand ?? "",
+          build_log_excerpt: [],
+          build_error_message: frameworkInfo.framework === "Swift / iOS"
+            ? "Native iOS target builds in Xcode on Mac."
+            : "Local Windows workspace updated. Configure VERCEL_TOKEN for shareable web previews.",
+        }
+      : await previewFn({
+          workspaceDir,
+          task,
+          frameworkInfo,
+          buildPassed: testSummary.build_passed,
+          failureOutput: testSummary.failureOutput,
+        });
 
     if (preview.status === "FAILED" || !testSummary.build_passed) {
       await supabaseClient.emitCallback(
@@ -597,16 +685,18 @@ export async function executeWorkerTask({
         changed_files: changedFiles,
         preview,
         cloud_workspace_update: {
-          workspace_path: `/workspaces/${task.repository_name}`,
+          workspace_path: workspaceDir,
           current_branch: task.feature_branch,
           last_synced_sha: commitRes.commitSha ?? null,
           status: "READY",
         },
-        project_memory_update: {
-          summary: projectMemory?.summary || `Active ${frameworkInfo.framework} repository (${task.repository_name}).`,
-          conventions: projectMemory?.conventions || "",
-          recent_decisions: updatedDecisions,
-        },
+        project_memory_update: hasRemoteRepo
+          ? {
+              summary: projectMemory?.summary || `Active ${frameworkInfo.framework} repository (${task.repository_name}).`,
+              conventions: projectMemory?.conventions || "",
+              recent_decisions: updatedDecisions,
+            }
+          : undefined,
         logs: [{ stage: "REVIEW_REQUIRED", severity: "PASS", entry_kind: "log", message: "Task ready for user review." }],
       },
       secretRedactionList,

@@ -9,6 +9,8 @@ final class AIUsageStore {
     var antigravityUsage: AIProviderUsage
     var providerStatuses: [AIProviderStatus]
     var budget: BudgetSummary
+    var workerQuotaWindows: [AntigravityQuotaWindow] = []
+    var workerUsageCapturedAt: String?
     var isAntigravityQuotaSimulatedUnavailable: Bool = false {
         didSet { rebuildMockAntigravityUsage() }
     }
@@ -96,6 +98,8 @@ final class AIUsageStore {
             updatedAt: now
         )
         providerStatuses = []
+        workerQuotaWindows = []
+        workerUsageCapturedAt = nil
         budget.estimatedSpendUSD = 0.0
         budget.actualBilledSpendUSD = nil
     }
@@ -106,6 +110,16 @@ final class AIUsageStore {
 
     var canStartNewTaskUnderBudget: Bool {
         !(budget.stopNewTasksWhenReached && budget.isBudgetReached)
+    }
+
+    func syncWorkerUsage(from workers: [CloudWorkerRecord]) {
+        guard let worker = workers.first(where: { $0.capabilities?.agyUsage?.available == true }),
+              let agyUsage = worker.capabilities?.agyUsage,
+              let windows = agyUsage.windows, !windows.isEmpty else {
+            return
+        }
+        workerQuotaWindows = windows
+        workerUsageCapturedAt = agyUsage.capturedAt
     }
 
     func refreshFromSupabase(client: SupabaseHTTPClient, profileID: UUID? = nil) async {

@@ -375,14 +375,19 @@ final class AppEnvironment {
 
     func reloadActiveWorkspaceData() async {
         guard isLiveSupabaseActive, let profileID = workspaceStore.activeProfile?.id else { return }
+        async let accountsRefresh: Void = workspaceStore.loadAccountsForActiveProfile()
         async let reposFetch: [RepositoryProject]? = try? repositoryService.fetchRepositories()
         async let tasksFetch: [AgentTask]? = try? taskService.fetchTasks()
         async let remoteRefresh: Void = remoteControlStore.refresh(profileID: profileID)
         async let usageRefresh: Void = aiUsageStore.refreshFromSupabase(client: supabaseClient, profileID: profileID)
         async let notifRefresh: Void = notificationStore.refreshFromSupabase(client: supabaseClient, profileID: profileID)
-        let (fetchedRepos, _, _, _, _) = await (reposFetch, tasksFetch, remoteRefresh, usageRefresh, notifRefresh)
+        let (_, fetchedRepos, fetchedTasks, _, _, _) = await (accountsRefresh, reposFetch, tasksFetch, remoteRefresh, usageRefresh, notifRefresh)
         if let fetchedRepos {
             repositories = fetchedRepos
+        }
+        aiUsageStore.syncWorkerUsage(from: workspaceStore.allWorkers)
+        if let activeID = selectedTaskIDForNavigation ?? fetchedTasks?.first?.id {
+            _ = try? await taskService.fetchTask(id: activeID)
         }
     }
 
@@ -405,13 +410,14 @@ final class AppEnvironment {
                     )
                 case "antigravity_accounts", "cloud_workers":
                     await self.workspaceStore.loadAccountsForActiveProfile()
+                    self.aiUsageStore.syncWorkerUsage(from: self.workspaceStore.allWorkers)
                 case "cloud_workspaces", "local_clone_requests", "companion_sync_events":
                     await self.workspaceStore.loadCompanionStateForActiveProfile()
                 default:
                     _ = try? await self.taskService.fetchTasks()
                     await self.remoteControlStore.refresh(profileID: profileID)
                     await self.aiUsageStore.refreshFromSupabase(client: self.supabaseClient, profileID: profileID)
-                    if let navID = self.selectedTaskIDForNavigation {
+                    if let navID = self.selectedTaskIDForNavigation ?? self.taskService.tasks.first?.id {
                         _ = try? await self.taskService.fetchTask(id: navID)
                     }
                 }

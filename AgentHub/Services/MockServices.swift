@@ -33,8 +33,8 @@ final class MockTaskService: TaskServiceProtocol {
             id: taskID,
             displayNumber: nextNumber,
             title: Self.summarizeTitle(from: submission.prompt),
-            repositoryID: submission.repository.id,
-            repositoryName: submission.repository.fullName,
+            repositoryID: submission.repository?.id ?? submission.localWorkspace?.id ?? UUID(),
+            repositoryName: submission.targetDisplayName,
             baseBranch: submission.baseBranch,
             featureBranch: "agenthub/\(slug)-\(shortID)",
             providerKind: submission.providerKind,
@@ -60,7 +60,7 @@ final class MockTaskService: TaskServiceProtocol {
                 )
             ],
             logs: [
-                ExecutionLogEntry(timestamp: now, stage: .queued, severity: .info, message: "Queued task for \(submission.repository.fullName) using \(submission.providerKind.providerClassName)")
+                ExecutionLogEntry(timestamp: now, stage: .queued, severity: .info, message: "Queued task for \(submission.targetDisplayName) using \(submission.providerKind.providerClassName)")
             ],
             changedFiles: [],
             testSummary: nil,
@@ -68,7 +68,7 @@ final class MockTaskService: TaskServiceProtocol {
         )
 
         tasks.insert(task, at: 0)
-        startSimulatedExecution(for: taskID, framework: submission.repository.framework, isRevision: false)
+        startSimulatedExecution(for: taskID, framework: submission.repository?.framework ?? .nextjs, isRevision: false)
         return task
     }
 

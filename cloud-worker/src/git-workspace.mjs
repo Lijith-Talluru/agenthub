@@ -191,6 +191,35 @@ export async function collectWorkingTreeChanges(workspaceDir, baseSha, summaries
   return parseUnifiedDiff(diffText, summariesByPath);
 }
 
+export async function collectLocalWorkspaceChanges(workspaceDir, summariesByPath = {}) {
+  try {
+    await fs.access(path.join(workspaceDir, ".git"));
+  } catch {
+    return [];
+  }
+  const { stdout: diffText } = await runGit(["diff", "HEAD"], { cwd: workspaceDir }).catch(() => ({ stdout: "" }));
+  const parsed = parseUnifiedDiff(diffText, summariesByPath);
+  const seen = new Set(parsed.map((f) => f.path));
+
+  const { stdout: porcelain } = await runGit(["status", "--porcelain"], { cwd: workspaceDir }).catch(() => ({ stdout: "" }));
+  for (const line of String(porcelain || "").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const status = line.slice(0, 2).trim();
+    const relPath = line.slice(3).trim();
+    if (!relPath || seen.has(relPath)) continue;
+    seen.add(relPath);
+    parsed.push({
+      path: relPath,
+      kind: status === "??" || status === "A" ? "Added" : status === "D" ? "Deleted" : "Modified",
+      additions: 0,
+      deletions: 0,
+      summary: summariesByPath[relPath] ?? `${status === "??" ? "Untracked" : "Local change"} ${relPath}`,
+      diff_lines: [],
+    });
+  }
+  return parsed;
+}
+
 export async function commitWorkingTree(workspaceDir, message) {
   await runGit(["add", "-A"], { cwd: workspaceDir });
   const { stdout: statusOut } = await runGit(["status", "--porcelain"], { cwd: workspaceDir });

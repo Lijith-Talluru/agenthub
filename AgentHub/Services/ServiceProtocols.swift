@@ -1,7 +1,8 @@
 import Foundation
 
 struct NewTaskSubmission: Sendable {
-    let repository: RepositoryProject
+    let repository: RepositoryProject?
+    let localWorkspace: CloudWorkspaceRecord?
     let providerKind: CodingProviderKind
     let selectedModel: String
     let prompt: String
@@ -13,7 +14,8 @@ struct NewTaskSubmission: Sendable {
     let executionTarget: WorkerExecutionTarget
 
     init(
-        repository: RepositoryProject,
+        repository: RepositoryProject? = nil,
+        localWorkspace: CloudWorkspaceRecord? = nil,
         providerKind: CodingProviderKind,
         selectedModel: String,
         prompt: String,
@@ -25,6 +27,7 @@ struct NewTaskSubmission: Sendable {
         executionTarget: WorkerExecutionTarget = .githubActions
     ) {
         self.repository = repository
+        self.localWorkspace = localWorkspace
         self.providerKind = providerKind
         self.selectedModel = selectedModel
         self.prompt = prompt
@@ -34,6 +37,10 @@ struct NewTaskSubmission: Sendable {
         self.antigravityAccountID = antigravityAccountID
         self.githubConnectionID = githubConnectionID
         self.executionTarget = executionTarget
+    }
+
+    var targetDisplayName: String {
+        repository?.fullName ?? localWorkspace?.displayName ?? "Local Workspace"
     }
 }
 

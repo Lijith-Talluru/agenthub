@@ -34,9 +34,10 @@ Deno.serve(async (req: Request) => {
     const supabaseUrlHb = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseKeyHb = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
     const sbHb = createClient(supabaseUrlHb, supabaseKeyHb);
-    await sbHb.from("cloud_workers").upsert(
+    const workerNameHb = String(hb.name ?? "container-worker");
+    const { data: upsertedWorker } = await sbHb.from("cloud_workers").upsert(
       {
-        name: String(hb.name ?? "container-worker"),
+        name: workerNameHb,
         worker_kind: String(hb.worker_kind ?? "docker_container"),
         status: String(hb.status ?? "online"),
         endpoint_url: hb.endpoint_url ? String(hb.endpoint_url) : null,
@@ -44,7 +45,51 @@ Deno.serve(async (req: Request) => {
         last_heartbeat_at: new Date().toISOString(),
       },
       { onConflict: "name" },
-    );
+    ).select("id").maybeSingle();
+
+    const agyIdentity = typeof hb.antigravity_identity === "string" ? hb.antigravity_identity.trim() : "";
+    if (agyIdentity && Array.isArray(hb.workspaces) && hb.workspaces.length > 0) {
+      const { data: ownerAccounts } = await sbHb
+        .from("antigravity_accounts")
+        .select("user_id, workspace_profile_id")
+        .eq("auth_mode", "agy_cli_session")
+        .eq("account_identity", agyIdentity);
+
+      for (const acct of ownerAccounts ?? []) {
+        for (const ws of hb.workspaces as Array<Record<string, unknown>>) {
+          const wsPath = String(ws.workspace_path ?? "").trim();
+          if (!wsPath) continue;
+          const nowIso = new Date().toISOString();
+          const patch: Record<string, unknown> = {
+            user_id: acct.user_id,
+            workspace_profile_id: acct.workspace_profile_id ?? null,
+            worker_id: upsertedWorker?.id ?? null,
+            worker_name: workerNameHb,
+            name: String(ws.name ?? wsPath.split(/[\\/]/).pop() ?? "Workspace"),
+            project_kind: String(ws.project_kind ?? "local"),
+            workspace_path: wsPath,
+            current_branch: String(ws.current_branch ?? "main"),
+            git_remote_url: ws.git_remote_url ? String(ws.git_remote_url) : null,
+            framework: ws.framework ? String(ws.framework) : null,
+            is_dirty: Boolean(ws.is_dirty ?? false),
+            changed_files_summary: Array.isArray(ws.changed_files_summary) ? ws.changed_files_summary.slice(0, 30) : [],
+            recent_file_events: Array.isArray(ws.recent_file_events) ? ws.recent_file_events.slice(0, 25) : [],
+            recently_modified_file: ws.recently_modified_file ? String(ws.recently_modified_file) : null,
+            recently_modified_at: ws.recently_modified_at ? String(ws.recently_modified_at) : null,
+            active_editor_file: ws.active_editor_file ? String(ws.active_editor_file) : null,
+            preview_url: ws.preview_url ? String(ws.preview_url) : null,
+            status: String(ws.status ?? "READY"),
+            last_active_at: ws.last_active_at ? String(ws.last_active_at) : nowIso,
+          };
+          if (ws.last_agent_file) {
+            patch.last_agent_file = String(ws.last_agent_file);
+            patch.last_agent_action = ws.last_agent_action ? String(ws.last_agent_action) : "modified";
+            patch.last_agent_at = ws.last_agent_at ? String(ws.last_agent_at) : nowIso;
+          }
+          await sbHb.from("cloud_workspaces").upsert(patch, { onConflict: "user_id,workspace_path" });
+        }
+      }
+    }
     if (!payload.task_id) {
       return jsonResponse({ ok: true, heartbeat: true });
     }
@@ -155,21 +200,69 @@ Deno.serve(async (req: Request) => {
 
   if (payload.cloud_workspace_update && typeof payload.cloud_workspace_update === "object") {
     const cw = payload.cloud_workspace_update as Record<string, unknown>;
+    const wsPath = String(cw.workspace_path ?? task.local_workspace_path ?? `/workspaces/${task.repository_name}`);
+    const conflictCols = task.repository_id ? "user_id,repository_id" : "user_id,workspace_path";
+    const upsertBody: Record<string, unknown> = {
+      user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
+      repository_id: task.repository_id ?? null,
+      name: String(cw.name ?? task.repository_name),
+      workspace_path: wsPath,
+      current_branch: String(cw.current_branch ?? task.feature_branch),
+      last_synced_sha: cw.last_synced_sha ? String(cw.last_synced_sha) : (payload.commit_sha ? String(payload.commit_sha) : null),
+      status: String(cw.status ?? "READY"),
+      last_active_at: new Date().toISOString(),
+    };
+    if (cw.last_agent_file) upsertBody.last_agent_file = String(cw.last_agent_file);
+    if (cw.last_agent_action) upsertBody.last_agent_action = String(cw.last_agent_action);
+    if (cw.last_agent_at) upsertBody.last_agent_at = String(cw.last_agent_at);
+    if (cw.recently_modified_file) upsertBody.recently_modified_file = String(cw.recently_modified_file);
+    if (cw.recently_modified_at) upsertBody.recently_modified_at = String(cw.recently_modified_at);
+    if (Array.isArray(cw.recent_file_events)) upsertBody.recent_file_events = cw.recent_file_events.slice(0, 25);
+    if (Array.isArray(cw.changed_files_summary)) upsertBody.changed_files_summary = cw.changed_files_summary.slice(0, 30);
+    if (typeof cw.is_dirty === "boolean") upsertBody.is_dirty = cw.is_dirty;
+
     await supabase
       .from("cloud_workspaces")
-      .upsert(
-        {
-          user_id: task.user_id,
-          workspace_profile_id: task.workspace_profile_id ?? null,
-          repository_id: task.repository_id,
-          workspace_path: String(cw.workspace_path ?? `/workspaces/${task.repository_name}`),
-          current_branch: String(cw.current_branch ?? task.feature_branch),
-          last_synced_sha: cw.last_synced_sha ? String(cw.last_synced_sha) : (payload.commit_sha ? String(payload.commit_sha) : null),
-          status: String(cw.status ?? "READY"),
-          last_active_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id,repository_id" },
-      );
+      .upsert(upsertBody, { onConflict: conflictCols });
+  }
+
+  if (payload.file_activity && typeof payload.file_activity === "object") {
+    const fa = payload.file_activity as Record<string, unknown>;
+    const targetPath = String(fa.workspace_path ?? task.local_workspace_path ?? "");
+    const filePath = String(fa.file_path ?? "");
+    if (targetPath && filePath) {
+      const action = String(fa.action ?? "modified");
+      const atIso = String(fa.at ?? new Date().toISOString());
+      const { data: existingWs } = await supabase
+        .from("cloud_workspaces")
+        .select("id, recent_file_events")
+        .eq("user_id", task.user_id)
+        .eq("workspace_path", targetPath)
+        .maybeSingle();
+      const prevEvents = Array.isArray(existingWs?.recent_file_events) ? existingWs.recent_file_events : [];
+      const nextEvents = [{ file_path: filePath, action, source: String(fa.source ?? "acp"), at: atIso }, ...prevEvents].slice(0, 25);
+      await supabase
+        .from("cloud_workspaces")
+        .upsert(
+          {
+            user_id: task.user_id,
+            workspace_profile_id: task.workspace_profile_id ?? null,
+            repository_id: task.repository_id ?? null,
+            name: task.repository_name,
+            workspace_path: targetPath,
+            last_agent_file: filePath,
+            last_agent_action: action,
+            last_agent_at: atIso,
+            recently_modified_file: action === "read" ? undefined : filePath,
+            recently_modified_at: action === "read" ? undefined : atIso,
+            recent_file_events: nextEvents,
+            status: "RUNNING",
+            last_active_at: atIso,
+          },
+          { onConflict: "user_id,workspace_path" },
+        );
+    }
   }
 
   if (Array.isArray(payload.changed_files) && payload.changed_files.length > 0) {

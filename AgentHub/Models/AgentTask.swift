@@ -119,6 +119,9 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
     var isPaused: Bool
     var antigravityTier: String?
     var lastUsageSnapshot: AntigravityUsageTelemetry?
+    var localWorkspaceID: UUID?
+    var localWorkspacePath: String?
+    var acpCwd: String?
 
     init(
         id: UUID,
@@ -158,7 +161,10 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         authorizePush: Bool = false,
         isPaused: Bool = false,
         antigravityTier: String? = nil,
-        lastUsageSnapshot: AntigravityUsageTelemetry? = nil
+        lastUsageSnapshot: AntigravityUsageTelemetry? = nil,
+        localWorkspaceID: UUID? = nil,
+        localWorkspacePath: String? = nil,
+        acpCwd: String? = nil
     ) {
         self.id = id
         self.displayNumber = displayNumber
@@ -198,6 +204,9 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         self.isPaused = isPaused
         self.antigravityTier = antigravityTier
         self.lastUsageSnapshot = lastUsageSnapshot
+        self.localWorkspaceID = localWorkspaceID
+        self.localWorkspacePath = localWorkspacePath
+        self.acpCwd = acpCwd
     }
 
     var totalAdditions: Int {

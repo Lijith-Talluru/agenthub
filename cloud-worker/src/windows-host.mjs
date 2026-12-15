@@ -1,10 +1,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import { createWorkerServer } from "./worker-server.mjs";
 import { executeWorkerTask } from "./run-worker.mjs";
-import { resolveAgyBinary } from "./providers/antigravity-cli-provider.mjs";
+import { parseAgyLoginStatus, resolveAgyBinary } from "./providers/antigravity-cli-provider.mjs";
+import {
+  collectAgyUsageTelemetry,
+  discoverLocalWorkspaces,
+  resolveDiscoveryRoots,
+  WorkspaceActivityWatcher,
+} from "./local-workspace-monitor.mjs";
 
 const TRYCLOUDFLARE_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 
@@ -134,12 +141,14 @@ export function verifyAgyAuthStatus(agyBinary = resolveAgyBinary(process.env.AGY
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 15000,
     });
-    return { authenticated: true, details: out.trim() };
+    const parsed = parseAgyLoginStatus(out);
+    return { authenticated: parsed.signedIn !== false, details: out.trim(), identity: parsed.identity || null };
   } catch (error) {
     const stdout = String(error?.stdout || "").trim();
     const stderr = String(error?.stderr || "").trim();
     return {
       authenticated: false,
+      identity: null,
       details: stderr || stdout || (error instanceof Error ? error.message : String(error)),
     };
   }
@@ -177,6 +186,7 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
     );
   }
 
+  let antigravityIdentity = process.env.SPARKFLOW_ANTIGRAVITY_IDENTITY || null;
   if (!skipAuthCheck) {
     const auth = verifyAgyAuthStatus();
     if (!auth.authenticated) {
@@ -184,11 +194,19 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
         `Antigravity CLI is not authenticated (${auth.details}). Run 'agy login' in your Windows session. Never falling back to Gemini.`,
       );
     }
+    if (auth.identity) antigravityIdentity = auth.identity;
     console.log(`[sparkflow-win-host] ${auth.details}`);
   }
 
   const host = process.env.HOST || "127.0.0.1";
   const port = Number(process.env.PORT || 8080);
+  const dataDir = getDefaultSparkFlowDataDir(process.env);
+  const workerRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const discoveryRoots = resolveDiscoveryRoots(process.env, { repoRoot: workerRepoRoot });
+
+  let cachedUsage = { available: false, windows: [], captured_at: null };
+  let lastUsageFetchMs = 0;
+
   const worker = createWorkerServer({
     workerName: process.env.AGENTHUB_WORKER_NAME,
     workerKind: process.env.AGENTHUB_WORKER_KIND || "persistent_vm",
@@ -196,6 +214,34 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
     endpointUrl: process.env.AGENTHUB_WORKER_PUBLIC_URL || null,
     idleShutdownMinutes: Number(process.env.AGENTHUB_IDLE_SHUTDOWN_MINUTES || 0),
     executeFn: executeWorkerTask,
+  });
+
+  const watcher = new WorkspaceActivityWatcher({
+    onWorkspaceChanged: () => {
+      const status = worker.activeTasks.size > 0 ? "busy" : "online";
+      worker.sendHeartbeat(status).catch(() => {});
+    },
+  });
+
+  worker.setHeartbeatExtraProvider(async () => {
+    if (!skipAuthCheck && Date.now() - lastUsageFetchMs > 180_000) {
+      lastUsageFetchMs = Date.now();
+      cachedUsage = await collectAgyUsageTelemetry().catch(() => cachedUsage);
+    }
+    const workspaces = await discoverLocalWorkspaces(discoveryRoots, {
+      dataDir,
+      recentEventsByWorkspace: watcher.recentEvents,
+    }).catch(() => []);
+    watcher.syncWatchedPaths(workspaces.map((w) => w.workspace_path));
+    return {
+      antigravity_identity: antigravityIdentity,
+      workspaces,
+      capabilities: {
+        workspace_root: process.env.AGENTHUB_WORKSPACE_ROOT,
+        discovered_workspaces_count: workspaces.length,
+        agy_usage: cachedUsage,
+      },
+    };
   });
 
   await new Promise((resolve) => {
@@ -311,6 +357,7 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
     if (stopping) return;
     stopping = true;
     clearInterval(heartbeatInterval);
+    watcher.close();
     if (tunnelRestartTimer) clearTimeout(tunnelRestartTimer);
     if (tunnelChild && !tunnelChild.killed) {
       tunnelChild.kill("SIGTERM");

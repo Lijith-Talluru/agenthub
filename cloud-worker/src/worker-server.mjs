@@ -135,9 +135,17 @@ export function createWorkerServer({
     }
   };
 
+  let heartbeatExtraProvider = null;
+
+  const setHeartbeatExtraProvider = (fn) => {
+    heartbeatExtraProvider = typeof fn === "function" ? fn : null;
+  };
+
   const sendHeartbeat = async (statusOverride) => {
     if (!supabaseClient.supabaseUrl || !callbackSecret) return;
     const status = statusOverride ?? (shuttingDown ? "draining" : activeTasks.size > 0 ? "busy" : "online");
+    const extras = heartbeatExtraProvider ? await Promise.resolve(heartbeatExtraProvider()).catch(() => ({})) : {};
+    const extraCapabilities = extras?.capabilities && typeof extras.capabilities === "object" ? extras.capabilities : {};
     try {
       await supabaseClient.emitCallback({
         worker_heartbeat: {
@@ -145,12 +153,15 @@ export function createWorkerServer({
           worker_kind: workerKind,
           status,
           endpoint_url: currentEndpointUrl,
+          antigravity_identity: extras?.antigravity_identity ?? undefined,
+          workspaces: Array.isArray(extras?.workspaces) ? extras.workspaces : undefined,
           capabilities: {
             providers: ["AntigravitySDKProvider", "GeminiProvider"],
-            runner: process.env.ANTIGRAVITY_RUNNER || "acp",
+            runner: process.platform === "win32" || process.env.ANTIGRAVITY_RUNNER ? (process.env.ANTIGRAVITY_RUNNER || "acp") : "acp",
             platform: process.platform,
             active_tasks: activeTasks.size,
             node_version: process.version,
+            ...extraCapabilities,
           },
         },
       });
@@ -262,7 +273,16 @@ export function createWorkerServer({
     idleTimer.unref?.();
   }
 
-  return { server, sendHeartbeat, setEndpointUrl, gracefulShutdown, recoverInterruptedTasks, permissionBroker, activeTasks };
+  return {
+    server,
+    sendHeartbeat,
+    setEndpointUrl,
+    setHeartbeatExtraProvider,
+    gracefulShutdown,
+    recoverInterruptedTasks,
+    permissionBroker,
+    activeTasks,
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

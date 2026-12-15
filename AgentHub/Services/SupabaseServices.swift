@@ -48,7 +48,10 @@ struct SupabaseRepositoryRow: Codable, Sendable {
 struct SupabaseTaskRow: Codable, Sendable {
     let id: UUID
     let displayNumber: Int
-    let repositoryID: UUID
+    let repositoryID: UUID?
+    let localWorkspaceID: UUID?
+    let localWorkspacePath: String?
+    let acpCwd: String?
     let repositoryName: String
     let title: String
     let baseBranch: String
@@ -83,6 +86,9 @@ struct SupabaseTaskRow: Codable, Sendable {
         case id, title, status, progress
         case displayNumber = "display_number"
         case repositoryID = "repository_id"
+        case localWorkspaceID = "local_workspace_id"
+        case localWorkspacePath = "local_workspace_path"
+        case acpCwd = "acp_cwd"
         case repositoryName = "repository_name"
         case baseBranch = "base_branch"
         case featureBranch = "feature_branch"
@@ -123,7 +129,7 @@ struct SupabaseTaskRow: Codable, Sendable {
             id: id,
             displayNumber: displayNumber,
             title: title,
-            repositoryID: repositoryID,
+            repositoryID: repositoryID ?? localWorkspaceID ?? id,
             repositoryName: repositoryName,
             baseBranch: baseBranch,
             featureBranch: featureBranch,
@@ -157,7 +163,10 @@ struct SupabaseTaskRow: Codable, Sendable {
             authorizePush: authorizePush ?? false,
             isPaused: isPaused ?? false,
             antigravityTier: antigravityTier,
-            lastUsageSnapshot: lastUsageSnapshot
+            lastUsageSnapshot: lastUsageSnapshot,
+            localWorkspaceID: localWorkspaceID,
+            localWorkspacePath: localWorkspacePath,
+            acpCwd: acpCwd
         )
     }
 }
@@ -648,7 +657,9 @@ final class SupabaseTaskService: TaskServiceProtocol {
             let workspace_profile_id: UUID
             let antigravity_account_id: UUID?
             let github_connection_id: UUID?
-            let repository_id: UUID
+            let repository_id: UUID?
+            let local_workspace_id: UUID?
+            let local_workspace_path: String?
             let repository_name: String
             let title: String
             let base_branch: String
@@ -680,9 +691,11 @@ final class SupabaseTaskService: TaskServiceProtocol {
                 user_id: userID,
                 workspace_profile_id: profileID,
                 antigravity_account_id: submission.antigravityAccountID,
-                github_connection_id: submission.githubConnectionID ?? submission.repository.githubConnectionID,
-                repository_id: submission.repository.id,
-                repository_name: submission.repository.fullName,
+                github_connection_id: submission.githubConnectionID ?? submission.repository?.githubConnectionID,
+                repository_id: submission.repository?.id,
+                local_workspace_id: submission.localWorkspace?.id,
+                local_workspace_path: submission.localWorkspace?.workspacePath,
+                repository_name: submission.targetDisplayName,
                 title: title,
                 base_branch: submission.baseBranch,
                 feature_branch: featureBranch,

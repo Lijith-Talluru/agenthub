@@ -6,15 +6,28 @@ struct UsageControlView: View {
     @State private var isShowingConnections = false
     @State private var isShowingCompanion = false
     @State private var isShowingProfileManager = false
+    @State private var isShowingSettings = false
+    @State private var isValidatingAccount = false
     @State private var actionFeedback: String?
 
     private var activeAntigravity: AntigravityAccount? {
         environment.workspaceStore.activeAntigravityAccount
     }
 
+    private var primaryWorker: CloudWorkerRecord? {
+        environment.workspaceStore.primaryWorker
+    }
+
     private var latestTelemetryTask: AgentTask? {
         environment.taskService.tasks.first(where: { $0.lastUsageSnapshot != nil || $0.antigravityTier != nil })
             ?? environment.taskService.tasks.first
+    }
+
+    private var effectiveQuotaWindows: [AntigravityQuotaWindow] {
+        if !environment.aiUsageStore.workerQuotaWindows.isEmpty {
+            return environment.aiUsageStore.workerQuotaWindows
+        }
+        return latestTelemetryTask?.lastUsageSnapshot?.quotaSnapshots ?? []
     }
 
     var body: some View {
@@ -49,6 +62,11 @@ struct UsageControlView: View {
         }
         .sheet(isPresented: $isShowingProfileManager) {
             ProfileSelectionView(environment: environment, allowDismiss: true)
+        }
+        .sheet(isPresented: $isShowingSettings) {
+            NavigationStack {
+                SettingsView(viewModel: SettingsViewModel(environment: environment))
+            }
         }
         .task {
             await environment.reloadActiveWorkspaceData()
@@ -105,6 +123,35 @@ struct UsageControlView: View {
                                 .lineLimit(1)
                         }
                     }
+                } else if let worker = primaryWorker {
+                    Text("Host: \(worker.name) · Runner: \(worker.capabilities?.runner?.uppercased() ?? "ACP")")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+
+                if let acct = activeAntigravity {
+                    HStack {
+                        Button(isValidatingAccount ? "Validating…" : "Validate Connection") {
+                            Task {
+                                isValidatingAccount = true
+                                defer { isValidatingAccount = false }
+                                let valid = (try? await environment.workspaceStore.validateAntigravity(accountID: acct.id)) ?? false
+                                actionFeedback = valid ? "\(acct.accountIdentity) verified on \(primaryWorker?.name ?? "host")." : "Worker offline or session disconnected."
+                                await environment.reloadActiveWorkspaceData()
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .disabled(isValidatingAccount)
+
+                        Spacer()
+
+                        Button("Accounts") {
+                            isShowingConnections = true
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.mutedVermilion)
+                    }
                 }
             }
         }
@@ -113,12 +160,18 @@ struct UsageControlView: View {
     private var googleQuotaSection: some View {
         SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Google AI Pro Quota & Telemetry")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(AppTheme.textPrimary)
+                HStack {
+                    Text("Provider-Reported Quota")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Text(effectiveQuotaWindows.isEmpty ? "Unavailable" : "agy usage")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(effectiveQuotaWindows.isEmpty ? AppTheme.textMuted : AppTheme.sakuraSuccess)
+                }
 
-                if let windows = latestTelemetryTask?.lastUsageSnapshot?.quotaSnapshots, !windows.isEmpty {
-                    ForEach(windows) { window in
+                if !effectiveQuotaWindows.isEmpty {
+                    ForEach(effectiveQuotaWindows) { window in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(window.window)
@@ -139,11 +192,17 @@ struct UsageControlView: View {
                         .padding(10)
                         .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
+
+                    if let capturedAt = environment.aiUsageStore.workerUsageCapturedAt ?? latestTelemetryTask?.lastUsageSnapshot?.capturedAt {
+                        Text("Reported directly by official Antigravity CLI at \(capturedAt)")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textMuted)
+                    }
                 } else {
                     Text(environment.aiUsageStore.antigravityUsage.rateLimitStatus)
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.textSecondary)
-                    Text("Quota figures appear strictly when returned by the official Antigravity runtime (`agy usage`).")
+                    Text("Five-hour and weekly quota figures appear strictly when returned by `agy usage` from your running execution host.")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textMuted)
                 }
@@ -312,6 +371,23 @@ struct UsageControlView: View {
                 } label: {
                     HStack {
                         Label("Desktop Companion (Optional Sync)", systemImage: "laptopcomputer")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textMuted)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.textPrimary)
+
+                Divider()
+
+                Button {
+                    isShowingSettings = true
+                } label: {
+                    HStack {
+                        Label("App Settings", systemImage: "gearshape")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Image(systemName: "chevron.right")

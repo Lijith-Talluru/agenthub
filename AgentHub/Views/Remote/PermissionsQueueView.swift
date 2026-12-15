@@ -94,7 +94,8 @@ struct PermissionsQueueView: View {
     }
 
     private func pendingPermissionCard(_ req: PermissionRequestItem) -> some View {
-        SectionCard(padding: 15) {
+        let matchedTask = environment.taskService.tasks.first(where: { $0.id == req.taskID })
+        return SectionCard(padding: 15) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Label(req.toolName, systemImage: "terminal.fill")
@@ -102,6 +103,20 @@ struct PermissionsQueueView: View {
                         .foregroundStyle(AppTheme.textPrimary)
                     Spacer()
                     riskBadge(req.riskLevel)
+                }
+
+                if let matchedTask {
+                    HStack(spacing: 6) {
+                        Text("Session #\(matchedTask.displayNumber) · \(matchedTask.repositoryName)")
+                        Spacer()
+                        Text(req.createdAt.formatted(date: .omitted, time: .shortened))
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textSecondary)
+                } else {
+                    Text("Requested \(req.createdAt.formatted(date: .omitted, time: .shortened))")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
 
                 Text(req.actionTitle)
@@ -128,7 +143,7 @@ struct PermissionsQueueView: View {
 
                 if !req.affectedFiles.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Affected Files")
+                        Text("Affected Files & Directories")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(AppTheme.textMuted)
                         ForEach(req.affectedFiles, id: \.self) { filePath in
@@ -143,7 +158,7 @@ struct PermissionsQueueView: View {
                     Button {
                         Task { await store.decidePermission(id: req.id, decision: .rejected) }
                     } label: {
-                        Text("REJECT")
+                        Text(store.isMutating ? "Sending…" : "Reject")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(AppTheme.mutedVermilion)
                             .frame(maxWidth: .infinity)
@@ -158,7 +173,7 @@ struct PermissionsQueueView: View {
                     Button {
                         Task { await store.decidePermission(id: req.id, decision: .accepted) }
                     } label: {
-                        Text("ACCEPT")
+                        Text(store.isMutating ? "Sending…" : "Approve")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
@@ -167,7 +182,7 @@ struct PermissionsQueueView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isMutating)
-                    .accessibilityLabel("Accept permission \(req.actionTitle)")
+                    .accessibilityLabel("Approve permission \(req.actionTitle)")
                 }
             }
         }

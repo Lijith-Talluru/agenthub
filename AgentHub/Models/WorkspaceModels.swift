@@ -192,19 +192,75 @@ enum WorkerExecutionTarget: String, CaseIterable, Codable, Identifiable, Sendabl
     }
 }
 
+struct CloudWorkerAgyUsage: Hashable, Codable, Sendable {
+    let available: Bool?
+    let source: String?
+    let windows: [AntigravityQuotaWindow]?
+    let capturedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case available, source, windows
+        case capturedAt = "captured_at"
+    }
+}
+
+struct CloudWorkerCapabilities: Hashable, Codable, Sendable {
+    let providers: [String]?
+    let runner: String?
+    let platform: String?
+    let activeTasks: Int?
+    let nodeVersion: String?
+    let workspaceRoot: String?
+    let discoveredWorkspacesCount: Int?
+    let agyUsage: CloudWorkerAgyUsage?
+
+    enum CodingKeys: String, CodingKey {
+        case providers, runner, platform
+        case activeTasks = "active_tasks"
+        case nodeVersion = "node_version"
+        case workspaceRoot = "workspace_root"
+        case discoveredWorkspacesCount = "discovered_workspaces_count"
+        case agyUsage = "agy_usage"
+    }
+}
+
 struct CloudWorkerRecord: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     let name: String
     let workerKind: String
     let status: String
     let endpointURL: String?
+    let capabilities: CloudWorkerCapabilities?
     let lastHeartbeatAt: Date
 
     enum CodingKeys: String, CodingKey {
-        case id, name, status
+        case id, name, status, capabilities
         case workerKind = "worker_kind"
         case endpointURL = "endpoint_url"
         case lastHeartbeatAt = "last_heartbeat_at"
+    }
+
+    var isRecentlyReachable: Bool {
+        (status == "online" || status == "busy") && Date().timeIntervalSince(lastHeartbeatAt) < 120
+    }
+}
+
+struct WorkspaceChangedFile: Identifiable, Hashable, Codable, Sendable {
+    var id: String { "\(status)-\(path)" }
+    let status: String
+    let path: String
+}
+
+struct WorkspaceFileEvent: Identifiable, Hashable, Codable, Sendable {
+    var id: String { "\(at)-\(source)-\(action)-\(filePath)" }
+    let filePath: String
+    let action: String
+    let source: String
+    let at: String
+
+    enum CodingKeys: String, CodingKey {
+        case action, source, at
+        case filePath = "file_path"
     }
 }
 
@@ -212,22 +268,71 @@ struct CloudWorkspaceRecord: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     let userID: UUID
     let workspaceProfileID: UUID?
-    let repositoryID: UUID
+    let repositoryID: UUID?
+    let name: String?
+    let projectKind: String?
+    let workerName: String?
     let workspacePath: String
     let currentBranch: String
+    let gitRemoteURL: String?
+    let framework: String?
+    let isDirty: Bool?
+    let changedFilesSummary: [WorkspaceChangedFile]?
+    let recentFileEvents: [WorkspaceFileEvent]?
+    let recentlyModifiedFile: String?
+    let recentlyModifiedAt: Date?
+    let lastAgentFile: String?
+    let lastAgentAction: String?
+    let lastAgentAt: Date?
+    let activeEditorFile: String?
+    let previewURL: String?
     let lastSyncedSHA: String?
     let status: String
     let lastActiveAt: Date
 
     enum CodingKeys: String, CodingKey {
-        case id, status
+        case id, name, framework, status
         case userID = "user_id"
         case workspaceProfileID = "workspace_profile_id"
         case repositoryID = "repository_id"
+        case projectKind = "project_kind"
+        case workerName = "worker_name"
         case workspacePath = "workspace_path"
         case currentBranch = "current_branch"
+        case gitRemoteURL = "git_remote_url"
+        case isDirty = "is_dirty"
+        case changedFilesSummary = "changed_files_summary"
+        case recentFileEvents = "recent_file_events"
+        case recentlyModifiedFile = "recently_modified_file"
+        case recentlyModifiedAt = "recently_modified_at"
+        case lastAgentFile = "last_agent_file"
+        case lastAgentAction = "last_agent_action"
+        case lastAgentAt = "last_agent_at"
+        case activeEditorFile = "active_editor_file"
+        case previewURL = "preview_url"
         case lastSyncedSHA = "last_synced_sha"
         case lastActiveAt = "last_active_at"
+    }
+
+    var displayName: String {
+        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return name
+        }
+        let parts = workspacePath.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        return parts.last.map(String.init) ?? workspacePath
+    }
+
+    var verifiedPreviewURL: URL? {
+        guard let raw = previewURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              !["localhost", "127.0.0.1", "0.0.0.0", "::1"].contains(host),
+              !host.hasSuffix(".local") else {
+            return nil
+        }
+        return url
     }
 }
 

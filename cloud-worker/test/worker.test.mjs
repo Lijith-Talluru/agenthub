@@ -12,7 +12,8 @@ import {
 import { createCodingProvider } from "../src/providers/index.mjs";
 import { GeminiProvider } from "../src/providers/gemini-provider.mjs";
 import { AntigravitySDKProvider } from "../src/providers/antigravity-sdk-provider.mjs";
-import { AntigravityACPProvider } from "../src/providers/antigravity-acp-provider.mjs";
+import { AntigravityACPProvider, extractAcpFileActivity } from "../src/providers/antigravity-acp-provider.mjs";
+import { discoverLocalWorkspaces, readVerifiedActiveEditorFile } from "../src/local-workspace-monitor.mjs";
 import {
   AntigravityCLIProvider,
   buildSanitizedAgyEnv,
@@ -1604,4 +1605,99 @@ PORT=8080
   assert.equal(heartbeats[0]?.name, "win-test-laptop");
   assert.equal(heartbeats[0]?.worker_kind, "persistent_vm");
   assert.equal(heartbeats[0]?.endpoint_url, "https://spark-fern-dawn.trycloudflare.com");
+});
+
+test("ACP file activity extraction, non-fake active editor detection, local workspace discovery, and GitHub-optional execution work end-to-end", async () => {
+  const actMod = extractAcpFileActivity({ name: "replace_file_content", rawInput: { TargetFile: "src/App.swift" } });
+  assert.equal(actMod?.action, "modified");
+  assert.equal(actMod?.file_path, "src/App.swift");
+
+  const actRead = extractAcpFileActivity({ name: "view_file", rawInput: { AbsolutePath: "/repo/Package.swift" } });
+  assert.equal(actRead?.action, "read");
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-local-ws-"));
+  try {
+    const projectDir = path.join(tmpRoot, "sample-project");
+    await fs.mkdir(projectDir, { recursive: true });
+    await fs.writeFile(path.join(projectDir, "package.json"), JSON.stringify({ name: "sample-project" }), "utf8");
+    await fs.writeFile(path.join(projectDir, "index.js"), "console.log('ok');\n", "utf8");
+
+    // Never fabricates active_editor_file when companion signal is absent
+    assert.equal(readVerifiedActiveEditorFile(tmpRoot), null);
+
+    const discovered = await discoverLocalWorkspaces([tmpRoot], { dataDir: tmpRoot });
+    assert.equal(discovered.length, 1);
+    assert.equal(discovered[0].name, "sample-project");
+    assert.equal(discovered[0].active_editor_file, null);
+    assert.ok(discovered[0].recently_modified_file);
+
+    // Execute worker task directly against local workspace without GitHub repository
+    const callbacks = [];
+    const res = await executeWorkerTask({
+      taskId: "task-local-1",
+      action: "start",
+      workspaceRoot: tmpRoot,
+      supabaseClient: {
+        async isCancellationRequested() { return false; },
+        async fetchTaskBundle() {
+          return {
+            task: {
+              id: "task-local-1",
+              title: "Edit local index.js",
+              repository_id: null,
+              repository_name: "sample-project",
+              local_workspace_id: "ws-local-1",
+              local_workspace_path: projectDir,
+              base_branch: "main",
+              feature_branch: "local",
+              provider_kind: "AntigravitySDKProvider",
+              selected_model: "agy-pro-default",
+              execution_target: "container_worker",
+              authorize_push: false,
+            },
+            repository: null,
+            localWorkspace: { id: "ws-local-1", workspace_path: projectDir, name: "sample-project" },
+            installation: null,
+            messages: [{ sender: "user", author_label: "You", body: "Add helper" }],
+            queuedPrompts: [],
+            pendingPermissions: [],
+            projectMemory: null,
+            antigravityCredentials: { auth_mode: "agy_cli_session", account_identity: "user@example.com" },
+            githubToken: null,
+          };
+        },
+        async emitCallback(payload) {
+          callbacks.push(payload);
+          return { ok: true };
+        },
+      },
+      providerFactory: () => ({
+        async execute(ctx) {
+          await ctx.onFileActivity?.({ file_path: "index.js", action: "modified", source: "acp", at: new Date().toISOString() });
+          return {
+            summary: "Updated local workspace",
+            agentExplanation: "Modified index.js directly in local workspace.",
+            edits: [],
+            usageRecord: { provider_kind: "AntigravitySDKProvider", model: "agy-pro-default", tokens_used: 120, requests_count: 1, estimated_cost_usd: 0, telemetry_available: true },
+          };
+        },
+      }),
+      verifyFn: async () => ({
+        total_count: 1,
+        passed_count: 1,
+        failed_count: 0,
+        lint_passed: true,
+        build_passed: true,
+        command: "node index.js",
+        duration_seconds: 0.1,
+        cases: [],
+      }),
+    });
+
+    assert.equal(res.status, "REVIEW_REQUIRED");
+    assert.equal(callbacks.some((c) => c.file_activity?.file_path === "index.js"), true);
+    assert.equal(callbacks.some((c) => c.cloud_workspace_update?.workspace_path === projectDir), true);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
 });
