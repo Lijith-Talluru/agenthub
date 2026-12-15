@@ -50,15 +50,25 @@ struct HomeRemoteView: View {
            let match = workspaces.first(where: { $0.id == targetID }) {
             return match
         }
+        if let navTaskID = selectedTaskID ?? environment.selectedTaskIDForNavigation,
+           let navTask = tasks.first(where: { $0.id == navTaskID }) {
+            if let wsID = navTask.localWorkspaceID,
+               let match = workspaces.first(where: { $0.id == wsID }) {
+                return match
+            }
+            if let path = navTask.localWorkspacePath ?? navTask.acpCwd,
+               let match = workspaces.first(where: { $0.workspacePath.caseInsensitiveCompare(path) == .orderedSame }) {
+                return match
+            }
+        }
+        if let focused = workspaces.first(where: { $0.isFocusedWindow == true }) ?? workspaces.first(where: { $0.isEffectivelyLiveOpen }) {
+            return focused
+        }
         if let repo = selectedRepo,
            let linked = workspaces.first(where: { $0.repositoryID == repo.id }) {
             return linked
         }
-        if let activeTaskPath = activeTask?.localWorkspacePath ?? activeTask?.acpCwd,
-           let matchedByPath = workspaces.first(where: { $0.workspacePath.caseInsensitiveCompare(activeTaskPath) == .orderedSame }) {
-            return matchedByPath
-        }
-        return workspaces.first(where: { $0.isEffectivelyLiveOpen }) ?? workspaces.first
+        return workspaces.first
     }
 
     private var selectedRepo: RepositoryProject? {
