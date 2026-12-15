@@ -14,6 +14,10 @@ struct DashboardView: View {
         case workspaceAccounts
         case createProject
         case companionStatus
+        case agents
+        case projects
+        case history
+        case settings
     }
 
     let environment: AppEnvironment
@@ -120,13 +124,13 @@ struct DashboardView: View {
                 }
                 Divider()
                 Button("Coding Agents", systemImage: "cpu") {
-                    environment.selectedTab = .agents
+                    activeRoute = .agents
                 }
                 Button("Projects", systemImage: "folder") {
-                    environment.selectedTab = .projects
+                    activeRoute = .projects
                 }
                 Button("Settings", systemImage: "gearshape") {
-                    environment.selectedTab = .settings
+                    activeRoute = .settings
                 }
             } label: {
                 Image(systemName: "line.3.horizontal")
@@ -185,7 +189,7 @@ struct DashboardView: View {
                 tint: AppTheme.success,
                 background: AppTheme.successSoft
             )
-            .onTapGesture { environment.selectedTab = .history }
+            .onTapGesture { activeRoute = .history }
 
             StatPastelTileView(
                 count: viewModel.failedCount,
@@ -194,7 +198,7 @@ struct DashboardView: View {
                 tint: AppTheme.danger,
                 background: AppTheme.dangerSoft
             )
-            .onTapGesture { environment.selectedTab = .history }
+            .onTapGesture { activeRoute = .history }
         }
     }
 
@@ -342,6 +346,14 @@ struct DashboardView: View {
             CreateNewProjectView(environment: environment)
         case .companionStatus:
             DesktopCompanionStatusView(environment: environment)
+        case .agents:
+            AgentsView(viewModel: AgentsViewModel(registry: environment.providerRegistry, taskService: environment.taskService))
+        case .projects:
+            ProjectsView(environment: environment)
+        case .history:
+            TaskHistoryView(environment: environment)
+        case .settings:
+            SettingsView(viewModel: SettingsViewModel(environment: environment))
         }
     }
 }
