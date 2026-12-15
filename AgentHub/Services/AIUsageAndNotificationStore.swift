@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import UserNotifications
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @MainActor
 @Observable
@@ -429,6 +432,11 @@ final class NotificationCenterStore {
         hasRequestedPermissionOnce = true
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         await refreshPermissionStatus()
+        #if canImport(UIKit)
+        if permissionState == .authorized {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+        #endif
     }
 }
 

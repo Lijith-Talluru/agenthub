@@ -388,6 +388,11 @@ final class AgentHubTests: XCTestCase {
         {
           "id": "11111111-1111-1111-1111-111111111111",
           "task_id": "22222222-2222-2222-2222-222222222222",
+          "local_workspace_id": "33333333-3333-3333-3333-333333333333",
+          "window_id": "win_edb6a9684cb2",
+          "workspace_path": "C:\\\\Users\\\\tallu\\\\Downloads\\\\Kairo\\\\antigravity-ios-app",
+          "project_name": "antigravity-ios-app",
+          "acp_session_id": "sess-window-a",
           "tool_call_id": "call_1",
           "rpc_request_id": "1",
           "tool_name": "run_command",
@@ -407,7 +412,20 @@ final class AgentHubTests: XCTestCase {
         XCTAssertEqual(decodedPerm.toolName, "run_command")
         XCTAssertEqual(decodedPerm.status, .pending)
         XCTAssertEqual(decodedPerm.riskLevel, .medium)
+        XCTAssertEqual(decodedPerm.windowID, "win_edb6a9684cb2")
+        XCTAssertEqual(decodedPerm.acpSessionID, "sess-window-a")
         XCTAssertEqual(decodedPerm.affectedFiles, ["package.json"])
+
+        let deepURL = URL(string: "sparkflow://approval/11111111-1111-1111-1111-111111111111?task_id=22222222-2222-2222-2222-222222222222&workspace_id=33333333-3333-3333-3333-333333333333&window_id=win_edb6a9684cb2")!
+        XCTAssertEqual(
+            AgentHubDeepLink.parse(url: deepURL),
+            .workspaceRoute(
+                workspaceID: UUID(uuidString: "33333333-3333-3333-3333-333333333333"),
+                taskID: UUID(uuidString: "22222222-2222-2222-2222-222222222222"),
+                permissionID: UUID(uuidString: "11111111-1111-1111-1111-111111111111"),
+                windowID: "win_edb6a9684cb2"
+            )
+        )
 
         let queued = PromptQueueItem(
             id: UUID(),
@@ -483,6 +501,10 @@ final class AgentHubTests: XCTestCase {
           "is_live_open": true,
           "is_focused_window": true,
           "live_source": "antigravity_ide",
+          "window_id": "win_edb6a9684cb2",
+          "process_id": 21492,
+          "os_window_handle": "0x103ee",
+          "active_session_ids": ["sess-A"],
           "status": "ACTIVE",
           "last_active_at": "2026-12-15T05:23:08Z"
         }
@@ -492,6 +514,9 @@ final class AgentHubTests: XCTestCase {
         XCTAssertEqual(ws.activeEditorFile, "HomeRemoteView.swift")
         XCTAssertTrue(ws.isEffectivelyLiveOpen)
         XCTAssertEqual(ws.liveStatusLabel, "Focused")
+        XCTAssertEqual(ws.shortWindowID, "win_edb6a9684cb2")
+        XCTAssertEqual(ws.processID, 21492)
+        XCTAssertEqual(ws.sessionIdentifiers, ["sess-A"])
         XCTAssertEqual(ws.displayName, "antigravity-ios-app")
         XCTAssertEqual(ws.lastAgentAction, "modified")
     }

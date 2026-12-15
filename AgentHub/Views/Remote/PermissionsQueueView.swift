@@ -2,9 +2,29 @@ import SwiftUI
 
 struct PermissionsQueueView: View {
     @Bindable var environment: AppEnvironment
+    @State private var selectedWindowFilterID: UUID?
 
     private var store: RemoteControlStore {
         environment.remoteControlStore
+    }
+
+    private var workspaces: [CloudWorkspaceRecord] {
+        environment.workspaceStore.cloudWorkspaces
+    }
+
+    private var selectedWorkspace: CloudWorkspaceRecord? {
+        guard let selectedWindowFilterID else { return nil }
+        return workspaces.first(where: { $0.id == selectedWindowFilterID })
+    }
+
+    private var filteredPending: [PermissionRequestItem] {
+        guard let ws = selectedWorkspace else { return store.pendingPermissions }
+        return store.pendingPermissions(for: ws, tasks: environment.taskService.tasks)
+    }
+
+    private var filteredDecided: [PermissionRequestItem] {
+        guard let ws = selectedWorkspace else { return store.decidedPermissions }
+        return store.decidedPermissions.filter { store.belongs($0, to: ws, tasks: environment.taskService.tasks) }
     }
 
     var body: some View {
@@ -12,6 +32,7 @@ struct PermissionsQueueView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     headerCard
+                    windowFilterBar
 
                     if let msg = store.statusMessage {
                         banner(msg, isError: false)
@@ -34,8 +55,53 @@ struct PermissionsQueueView: View {
         .navigationTitle("Approvals")
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            if selectedWindowFilterID == nil {
+                selectedWindowFilterID = environment.selectedWorkspaceID
+            }
             await store.refresh(profileID: environment.workspaceStore.activeProfile?.id)
         }
+        .onChange(of: environment.highlightedPermissionID) { _, permID in
+            if let permID,
+               let req = store.permissionRequests.first(where: { $0.id == permID }),
+               let wsID = req.localWorkspaceID {
+                selectedWindowFilterID = wsID
+            }
+        }
+    }
+
+    private var windowFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                windowFilterChip(title: "All Windows (\(store.pendingPermissionsCount))", selected: selectedWindowFilterID == nil) {
+                    selectedWindowFilterID = nil
+                }
+                ForEach(workspaces) { ws in
+                    let count = store.pendingPermissions(for: ws, tasks: environment.taskService.tasks).count
+                    if ws.isEffectivelyLiveOpen || count > 0 || ws.id == selectedWindowFilterID {
+                        windowFilterChip(
+                            title: count > 0 ? "\(ws.displayName) (\(count))" : ws.displayName,
+                            selected: selectedWindowFilterID == ws.id
+                        ) {
+                            selectedWindowFilterID = ws.id
+                            environment.selectedWorkspaceID = ws.id
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func windowFilterChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(selected ? .white : AppTheme.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(selected ? AppTheme.inkButton : Color.white.opacity(0.92), in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? AppTheme.inkButton : AppTheme.hairlineBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var headerCard: some View {
@@ -59,11 +125,11 @@ struct PermissionsQueueView: View {
 
     private var pendingSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Pending (\(store.pendingPermissionsCount))")
+            Text("Pending (\(filteredPending.count))")
                 .font(.headline.weight(.semibold))
                 .foregroundStyle(AppTheme.textPrimary)
 
-            if store.pendingPermissions.isEmpty {
+            if filteredPending.isEmpty {
                 SectionCard(padding: 14) {
                     HStack(spacing: 12) {
                         Image("AppMascotLogo")
@@ -86,7 +152,7 @@ struct PermissionsQueueView: View {
                     }
                 }
             } else {
-                ForEach(store.pendingPermissions) { req in
+                ForEach(filteredPending) { req in
                     pendingPermissionCard(req)
                 }
             }
@@ -95,6 +161,14 @@ struct PermissionsQueueView: View {
 
     private func pendingPermissionCard(_ req: PermissionRequestItem) -> some View {
         let matchedTask = environment.taskService.tasks.first(where: { $0.id == req.taskID })
+        let matchedWorkspace = req.localWorkspaceID.flatMap { id in workspaces.first(where: { $0.id == id }) }
+            ?? workspaces.first(where: { store.belongs(req, to: $0, tasks: environment.taskService.tasks) })
+        let projectDisplay = req.projectName ?? matchedWorkspace?.displayName ?? matchedTask?.repositoryName ?? "Workspace"
+        let windowDisplay = req.windowID ?? matchedWorkspace?.shortWindowID ?? matchedTask?.windowID
+        let pathDisplay = req.workspacePath ?? matchedWorkspace?.workspacePath ?? matchedTask?.localWorkspacePath
+        let sessionDisplay = req.acpSessionID ?? matchedTask?.antigravitySessionID
+        let isHighlighted = environment.highlightedPermissionID == req.id
+
         return SectionCard(padding: 15) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -105,19 +179,42 @@ struct PermissionsQueueView: View {
                     riskBadge(req.riskLevel)
                 }
 
-                if let matchedTask {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("Session #\(matchedTask.displayNumber) · \(matchedTask.repositoryName)")
+                        Text(projectDisplay)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(AppTheme.mutedVermilion)
+                        if let windowDisplay {
+                            Text("· \(windowDisplay)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.textMuted)
+                        }
+                        if let sessionDisplay {
+                            Text("· ACP \(String(sessionDisplay.prefix(8)))")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.fujiBlue)
+                        }
                         Spacer()
                         Text(req.createdAt.formatted(date: .omitted, time: .shortened))
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textMuted)
                     }
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.textSecondary)
-                } else {
-                    Text("Requested \(req.createdAt.formatted(date: .omitted, time: .shortened))")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textSecondary)
+                    if let pathDisplay, !pathDisplay.isEmpty {
+                        Text(pathDisplay)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    if let matchedTask {
+                        Text("Session #\(matchedTask.displayNumber) · \(matchedTask.title)")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(isHighlighted ? AppTheme.softBlush : AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
                 Text(req.actionTitle)
                     .font(.subheadline.weight(.medium))
@@ -156,7 +253,15 @@ struct PermissionsQueueView: View {
 
                 HStack(spacing: 10) {
                     Button {
-                        Task { await store.decidePermission(id: req.id, decision: .rejected) }
+                        Task {
+                            await store.decidePermission(
+                                id: req.id,
+                                decision: .rejected,
+                                taskID: req.taskID,
+                                windowID: req.windowID ?? matchedWorkspace?.shortWindowID,
+                                acpSessionID: req.acpSessionID ?? matchedTask?.antigravitySessionID
+                            )
+                        }
                     } label: {
                         Text(store.isMutating ? "Sending…" : "Reject")
                             .font(.subheadline.weight(.bold))
@@ -171,7 +276,15 @@ struct PermissionsQueueView: View {
                     .accessibilityLabel("Reject permission \(req.actionTitle)")
 
                     Button {
-                        Task { await store.decidePermission(id: req.id, decision: .accepted) }
+                        Task {
+                            await store.decidePermission(
+                                id: req.id,
+                                decision: .accepted,
+                                taskID: req.taskID,
+                                windowID: req.windowID ?? matchedWorkspace?.shortWindowID,
+                                acpSessionID: req.acpSessionID ?? matchedTask?.antigravitySessionID
+                            )
+                        }
                     } label: {
                         Text(store.isMutating ? "Sending…" : "Approve")
                             .font(.subheadline.weight(.bold))
@@ -190,12 +303,12 @@ struct PermissionsQueueView: View {
 
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !store.decidedPermissions.isEmpty {
+            if !filteredDecided.isEmpty {
                 Text("Decision History")
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(AppTheme.textPrimary)
 
-                ForEach(store.decidedPermissions.prefix(20)) { req in
+                ForEach(filteredDecided.prefix(20)) { req in
                     SectionCard(padding: 13) {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: req.status == .accepted ? "checkmark.circle.fill" : "xmark.circle.fill")

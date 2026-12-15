@@ -14,6 +14,7 @@ import { GeminiProvider } from "../src/providers/gemini-provider.mjs";
 import { AntigravitySDKProvider } from "../src/providers/antigravity-sdk-provider.mjs";
 import { AntigravityACPProvider, extractAcpFileActivity } from "../src/providers/antigravity-acp-provider.mjs";
 import {
+  computeStableWindowId,
   discoverLocalWorkspaces,
   inspectAntigravityIdeState,
   parseIdeWindowTitle,
@@ -1740,6 +1741,163 @@ test("ACP file activity extraction, non-fake active editor detection, local work
     assert.equal(savedOnly.length, 1);
     assert.equal(savedOnly[0].is_live_open, false);
     assert.equal(savedOnly[0].active_editor_file, null);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("multi-window discovery, close/reopen lifecycle, and isolated concurrent ACP permission routing across Window A and Window B", async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-multiwin-"));
+  try {
+    const dirA = path.join(tmpRoot, "proj-a");
+    const dirB = path.join(tmpRoot, "proj-b");
+    await fs.mkdir(dirA, { recursive: true });
+    await fs.mkdir(dirB, { recursive: true });
+    await fs.writeFile(path.join(dirA, "package.json"), JSON.stringify({ name: "proj-a" }), "utf8");
+    await fs.writeFile(path.join(dirB, "package.json"), JSON.stringify({ name: "proj-b" }), "utf8");
+    const sentinelFileA = path.join(dirA, "README.md");
+    await fs.writeFile(sentinelFileA, "keep me safe\n", "utf8");
+
+    const uriA = `file:///${dirA.replace(/\\/g, "/")}`;
+    const uriB = `file:///${dirB.replace(/\\/g, "/")}`;
+    const storagePath = path.join(tmpRoot, "storage.json");
+
+    // 1. Both windows open simultaneously under the same Antigravity browser PID (21492)
+    await fs.writeFile(
+      storagePath,
+      JSON.stringify({
+        windowsState: {
+          lastActiveWindow: { folder: uriA, backupPath: "C:\\Backups\\aaaaaaaaaaaa1111" },
+          openedWindows: [
+            { folder: uriA, backupPath: "C:\\Backups\\aaaaaaaaaaaa1111" },
+            { folder: uriB, backupPath: "C:\\Backups\\bbbbbbbbbbbb2222" },
+          ],
+        },
+      }),
+      "utf8",
+    );
+
+    const ideBothOpen = await inspectAntigravityIdeState({
+      storagePaths: [storagePath],
+      workerName: "win-test",
+      windowTitlesOverride: [
+        { hwnd: "1001", pid: 21492, title: "proj-a - Antigravity IDE - AppA.swift" },
+        { hwnd: "1002", pid: 21492, title: "proj-b - Antigravity IDE - AppB.tsx" },
+      ],
+    });
+    assert.equal(ideBothOpen.ideRunning, true);
+    assert.equal(ideBothOpen.openFolders.size, 2);
+
+    const sessionsMap = new Map([
+      [path.resolve(dirA).toLowerCase(), ["sess-A-111"]],
+      [path.resolve(dirB).toLowerCase(), ["sess-B-222"]],
+    ]);
+    const bothDiscovered = await discoverLocalWorkspaces([tmpRoot], {
+      dataDir: tmpRoot,
+      ideState: ideBothOpen,
+      activeSessionsByWorkspace: sessionsMap,
+      workerName: "win-test",
+    });
+    const recA = bothDiscovered.find((w) => w.name === "proj-a");
+    const recB = bothDiscovered.find((w) => w.name === "proj-b");
+    assert.ok(recA && recB);
+    assert.equal(recA.is_live_open, true);
+    assert.equal(recA.is_focused_window, true);
+    assert.equal(recA.window_id, "win_aaaaaaaaaaaa");
+    assert.equal(recA.process_id, 21492);
+    assert.equal(recA.active_editor_file, "AppA.swift");
+    assert.deepEqual(recA.active_session_ids, ["sess-A-111"]);
+
+    assert.equal(recB.is_live_open, true);
+    assert.equal(recB.is_focused_window, false);
+    assert.equal(recB.window_id, "win_bbbbbbbbbbbb");
+    assert.equal(recB.process_id, 21492);
+    assert.equal(recB.active_editor_file, "AppB.tsx");
+    assert.deepEqual(recB.active_session_ids, ["sess-B-222"]);
+
+    // 2. Close Window A while Window B remains open (even if storage.json lagged on crash)
+    const ideOnlyBOpen = await inspectAntigravityIdeState({
+      storagePaths: [storagePath],
+      workerName: "win-test",
+      windowTitlesOverride: [
+        { hwnd: "1002", pid: 21492, title: "proj-b - Antigravity IDE - AppB.tsx" },
+      ],
+    });
+    const afterCloseA = await discoverLocalWorkspaces([tmpRoot], {
+      dataDir: tmpRoot,
+      ideState: ideOnlyBOpen,
+      workerName: "win-test",
+    });
+    const recAClosed = afterCloseA.find((w) => w.name === "proj-a");
+    const recBStillOpen = afterCloseA.find((w) => w.name === "proj-b");
+    assert.equal(recAClosed?.is_live_open, false);
+    assert.equal(recBStillOpen?.is_live_open, true);
+    assert.equal(await fs.readFile(sentinelFileA, "utf8"), "keep me safe\n");
+
+    // 3. Reopen Window A -> returns with identical stable window_id
+    const ideReopened = await inspectAntigravityIdeState({
+      storagePaths: [storagePath],
+      workerName: "win-test",
+      windowTitlesOverride: [
+        { hwnd: "1003", pid: 21492, title: "proj-a - Antigravity IDE - AppA.swift" },
+        { hwnd: "1002", pid: 21492, title: "proj-b - Antigravity IDE - AppB.tsx" },
+      ],
+    });
+    const reopenedList = await discoverLocalWorkspaces([tmpRoot], {
+      dataDir: tmpRoot,
+      ideState: ideReopened,
+      workerName: "win-test",
+    });
+    assert.equal(reopenedList.find((w) => w.name === "proj-a")?.window_id, recA.window_id);
+    assert.equal(reopenedList.find((w) => w.name === "proj-a")?.is_live_open, true);
+
+    // 4. Deterministic fallback window ID without Electron backupPath
+    const fallbackA = computeStableWindowId({ workerName: "win-test", workspacePath: dirA });
+    const fallbackB = computeStableWindowId({ workerName: "win-test", workspacePath: dirB });
+    assert.notEqual(fallbackA, fallbackB);
+    assert.match(fallbackA, /^win_[a-f0-9]{12}$/);
+
+    // 5. Concurrent permission routing rejects cross-window/cross-session mismatches
+    const w = createWorkerServer({
+      workerName: "win-test",
+      callbackSecret: "secret-1234567890123456",
+      supabaseClient: {
+        async emitCallback() { return { ok: true }; },
+        async fetchInterruptedTasks() { return []; },
+      },
+    });
+    w.permissionBroker.bindRequest("perm-a", {
+      task_id: "task-a",
+      window_id: "win_aaaaaaaaaaaa",
+      acp_session_id: "sess-A-111",
+    });
+    w.permissionBroker.bindRequest("perm-b", {
+      task_id: "task-b",
+      window_id: "win_bbbbbbbbbbbb",
+      acp_session_id: "sess-B-222",
+    });
+
+    // Reject cross-task or cross-session attempt
+    assert.equal(
+      w.permissionBroker.deliver("perm-a", { task_id: "task-b", acp_session_id: "sess-A-111", decision: "ACCEPTED" }),
+      false,
+    );
+    assert.equal(
+      w.permissionBroker.deliver("perm-a", { task_id: "task-a", acp_session_id: "sess-B-222", decision: "ACCEPTED" }),
+      false,
+    );
+
+    // Exact match delivers cleanly
+    assert.equal(
+      w.permissionBroker.deliver("perm-a", { task_id: "task-a", acp_session_id: "sess-A-111", decision: "ACCEPTED" }),
+      true,
+    );
+    assert.equal(
+      w.permissionBroker.deliver("perm-b", { task_id: "task-b", acp_session_id: "sess-B-222", decision: "REJECTED" }),
+      true,
+    );
+    assert.equal(w.permissionBroker.consumeDecision("perm-a")?.decision, "ACCEPTED");
+    assert.equal(w.permissionBroker.consumeDecision("perm-b")?.decision, "REJECTED");
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }

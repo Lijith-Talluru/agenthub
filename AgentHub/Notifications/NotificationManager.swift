@@ -1,5 +1,8 @@
 import Foundation
 import UserNotifications
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum AgentHubNotificationActionID {
     static let acceptChanges = "ACCEPT_CHANGES"
@@ -18,6 +21,8 @@ enum AgentHubNotificationActionID {
 @MainActor
 final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDelegate {
     private weak var environment: AppEnvironment?
+    private(set) var latestAPNsDeviceTokenData: Data?
+    private(set) var lastAPNsRegistrationError: String?
 
     init(environment: AppEnvironment? = nil) {
         self.environment = environment
@@ -29,6 +34,20 @@ final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDeleg
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         registerCategories(on: center)
+    }
+
+    func requestAuthorizationAndRegisterForRemoteNotifications() async {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        }
+        let updated = await center.notificationSettings()
+        #if canImport(UIKit)
+        if updated.authorizationStatus == .authorized || updated.authorizationStatus == .provisional || updated.authorizationStatus == .ephemeral {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+        #endif
     }
 
     func registerCategories(on center: UNUserNotificationCenter = .current()) {
@@ -91,6 +110,8 @@ final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDeleg
     }
 
     func registerAPNsToken(_ deviceTokenData: Data, client: SupabaseHTTPClient) async {
+        latestAPNsDeviceTokenData = deviceTokenData
+        lastAPNsRegistrationError = nil
         let hexToken = deviceTokenData.map { String(format: "%02x", $0) }.joined()
         guard client.isConfigured, client.currentSession != nil else { return }
 
@@ -108,6 +129,16 @@ final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDeleg
         let _: Resp? = try? await client.invokeFunction("register-device", body: Body(device_token: hexToken, environment: env))
     }
 
+    func syncCachedAPNsTokenIfNeeded(client: SupabaseHTTPClient) async {
+        if let tokenData = latestAPNsDeviceTokenData {
+            await registerAPNsToken(tokenData, client: client)
+        }
+    }
+
+    func recordAPNsRegistrationError(_ error: Error) {
+        lastAPNsRegistrationError = error.localizedDescription
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
@@ -121,6 +152,11 @@ final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDeleg
     ) async {
         let userInfo = response.notification.request.content.userInfo
         let taskID = (userInfo["task_id"] as? String).flatMap(UUID.init(uuidString:))
+        let workspaceID = (userInfo["local_workspace_id"] as? String).flatMap(UUID.init(uuidString:))
+            ?? (userInfo["workspace_id"] as? String).flatMap(UUID.init(uuidString:))
+        let windowID = userInfo["window_id"] as? String
+        let permissionID = (userInfo["permission_request_id"] as? String).flatMap(UUID.init(uuidString:))
+        let deepLinkURL = (userInfo["deep_link"] as? String).flatMap(URL.init(string:))
         let questionID = (userInfo["question_id"] as? String).flatMap(UUID.init(uuidString:))
         let actionID = response.actionIdentifier
         let textReply = (response as? UNTextInputNotificationResponse)?.userText
@@ -129,6 +165,12 @@ final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDeleg
             guard let env = self.environment else { return }
             if actionID == UNNotificationDismissActionIdentifier {
                 // Never treat notification dismissal as approval.
+                return
+            }
+
+            if let deepLinkURL,
+               actionID == UNNotificationDefaultActionIdentifier || actionID == AgentHubNotificationActionID.acceptChanges || actionID == AgentHubNotificationActionID.rejectChanges {
+                env.handleDeepLink(deepLinkURL)
                 return
             }
 
@@ -144,12 +186,12 @@ final class AgentHubNotificationManager: NSObject, UNUserNotificationCenterDeleg
                     Task {
                         _ = try? await env.taskService.answerQuestion(taskID: taskID, questionID: questionID, reply: reply)
                     }
-                    env.openTask(taskID)
+                    env.openWorkspaceRoute(workspaceID: workspaceID, taskID: taskID, permissionID: nil, windowID: windowID)
                 }
             default:
-                // Accept/Reject/Preview/Logs/Retry open the authenticated task screen for explicit confirmation.
-                if let taskID {
-                    env.openTask(taskID)
+                // Accept/Reject/Preview/Logs/Retry open the authenticated window & request for explicit confirmation.
+                if workspaceID != nil || taskID != nil || permissionID != nil || windowID != nil {
+                    env.openWorkspaceRoute(workspaceID: workspaceID, taskID: taskID, permissionID: permissionID, windowID: windowID)
                 } else {
                     env.handleDeepLink(URL(string: "agenthub://notifications")!)
                 }

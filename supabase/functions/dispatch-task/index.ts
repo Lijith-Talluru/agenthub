@@ -265,6 +265,8 @@ Deno.serve(async (req: Request) => {
     const callbackSecret = Deno.env.get("AGENTHUB_WORKER_CALLBACK_SECRET") ?? "";
     const payloadStr = JSON.stringify({
       task_id: task.id,
+      local_workspace_id: task.local_workspace_id ?? null,
+      window_id: task.window_id ?? null,
       action: body.action,
       pr_title: body.pr_title ?? task.title,
       pr_body: body.pr_body ?? "",

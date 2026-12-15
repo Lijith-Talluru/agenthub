@@ -121,6 +121,7 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
     var lastUsageSnapshot: AntigravityUsageTelemetry?
     var localWorkspaceID: UUID?
     var localWorkspacePath: String?
+    var windowID: String?
     var acpCwd: String?
 
     init(
@@ -164,6 +165,7 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         lastUsageSnapshot: AntigravityUsageTelemetry? = nil,
         localWorkspaceID: UUID? = nil,
         localWorkspacePath: String? = nil,
+        windowID: String? = nil,
         acpCwd: String? = nil
     ) {
         self.id = id
@@ -206,6 +208,7 @@ struct AgentTask: Identifiable, Hashable, Codable, Sendable {
         self.lastUsageSnapshot = lastUsageSnapshot
         self.localWorkspaceID = localWorkspaceID
         self.localWorkspacePath = localWorkspacePath
+        self.windowID = windowID
         self.acpCwd = acpCwd
     }
 

@@ -237,11 +237,29 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
       lastUsageFetchMs = Date.now();
       cachedUsage = await collectAgyUsageTelemetry().catch(() => cachedUsage);
     }
-    const ideState = skipAuthCheck ? null : await inspectAntigravityIdeState().catch(() => null);
+    const workerDisplayName = process.env.AGENTHUB_WORKER_NAME || `win-${os.hostname()}`;
+    const ideState = skipAuthCheck ? null : await inspectAntigravityIdeState({ workerName: workerDisplayName }).catch(() => null);
+    const activeTaskPaths = [];
+    const activeSessionsByWorkspace = new Map();
+    for (const entry of worker.activeSessionRegistry?.values?.() || []) {
+      if (!entry?.workspacePath) continue;
+      activeTaskPaths.push(entry.workspacePath);
+      if (entry.acpSessionId) {
+        const key = path.resolve(entry.workspacePath).toLowerCase();
+        const prev = activeSessionsByWorkspace.get(key) || [];
+        if (!prev.includes(entry.acpSessionId)) {
+          prev.push(entry.acpSessionId);
+          activeSessionsByWorkspace.set(key, prev);
+        }
+      }
+    }
     const workspaces = await discoverLocalWorkspaces(discoveryRoots, {
       dataDir,
       recentEventsByWorkspace: watcher.recentEvents,
       ideState,
+      activeTaskPaths,
+      activeSessionsByWorkspace,
+      workerName: workerDisplayName,
     }).catch(() => []);
     watcher.syncWatchedPaths(workspaces.map((w) => w.workspace_path));
     return {

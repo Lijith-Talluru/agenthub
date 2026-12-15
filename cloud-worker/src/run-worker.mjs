@@ -4,6 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { createCodingProvider } from "./providers/index.mjs";
+import { computeStableWindowId } from "./local-workspace-monitor.mjs";
 import {
   applyEditsSafely,
   detectFrameworkAndCommands,
@@ -37,6 +38,7 @@ export async function executeWorkerTask({
   previewFn = publishPreviewBuild,
   permissionBroker = null,
   taskControlRegistry = null,
+  activeSessionRegistry = null,
   workspaceOps = {
     prepareIsolatedWorkspace,
     collectWorkingTreeChanges,
@@ -85,6 +87,10 @@ export async function executeWorkerTask({
     const { task, repository, localWorkspace, installation, messages, queuedPrompts, pendingPermissions, projectMemory, antigravityCredentials, githubToken } = bundle;
     if (antigravityCredentials?.secret) secretRedactionList.push(String(antigravityCredentials.secret));
     const localTargetPath = task.local_workspace_path || localWorkspace?.workspace_path || null;
+    const resolvedWindowId =
+      task.window_id ||
+      localWorkspace?.window_id ||
+      (localTargetPath ? computeStableWindowId({ workspacePath: localTargetPath }) : null);
     const hasRemoteRepo = Boolean(repository && (repository.clone_url || (repository.owner && repository.name)));
     const isDirectLocalWorkspace = Boolean(localTargetPath && (!hasRemoteRepo || action === "start" || task.execution_target === "container_worker"));
     persistWorkspace =
@@ -249,6 +255,16 @@ export async function executeWorkerTask({
       detectFrameworkAndCommands(workspaceDir),
     ]);
 
+    const resolvedActiveWindowId = resolvedWindowId || computeStableWindowId({ workspacePath: workspaceDir });
+    if (workspaceDir && activeSessionRegistry) {
+      activeSessionRegistry.set(taskId, {
+        taskId,
+        workspacePath: workspaceDir,
+        windowId: resolvedActiveWindowId,
+        acpSessionId: task.antigravity_session_id ?? null,
+      });
+    }
+
     const memorySection = projectMemory
       ? [
           "--- Persistent Project Memory ---",
@@ -340,29 +356,54 @@ export async function executeWorkerTask({
           taskControlRegistry?.set(taskId, ctrl);
         },
         onSessionReady: async ({ sessionId, cwd, tier, availableModels, currentModelId }) => {
+          if (activeSessionRegistry) {
+            activeSessionRegistry.set(taskId, {
+              taskId,
+              workspacePath: cwd || workspaceDir,
+              windowId: resolvedActiveWindowId,
+              acpSessionId: sessionId,
+            });
+          }
           await supabaseClient.emitCallback(
             {
               task_id: taskId,
+              window_id: resolvedActiveWindowId,
               antigravity_session_id: sessionId,
               acp_cwd: cwd,
               antigravity_tier: tier?.name ?? null,
               last_usage_snapshot: { tier, availableModels, currentModelId, capturedAt: new Date().toISOString() },
+              cloud_workspace_update: {
+                window_id: resolvedActiveWindowId,
+                workspace_path: cwd || workspaceDir,
+                current_branch: task.feature_branch,
+                active_session_ids: sessionId ? [sessionId] : [],
+                status: "RUNNING",
+              },
             },
             secretRedactionList,
           ).catch(() => {});
         },
         onPermissionRequest: async (reqDetails) => {
+          const boundSessionId = reqDetails.acp_session_id || activeSessionRegistry?.get(taskId)?.acpSessionId || task.antigravity_session_id || null;
+          permissionBroker?.registerPending?.(taskId, boundSessionId);
           const cbRes = await supabaseClient.emitCallback(
             {
               task_id: taskId,
               status: "WAITING_PERMISSION",
-              permission_request: reqDetails,
+              permission_request: {
+                ...reqDetails,
+                local_workspace_id: task.local_workspace_id ?? localWorkspace?.id ?? null,
+                window_id: resolvedActiveWindowId,
+                workspace_path: workspaceDir,
+                project_name: task.repository_name || localWorkspace?.name || path.basename(workspaceDir),
+                acp_session_id: boundSessionId,
+              },
               logs: [
                 {
                   stage: "CODING",
                   severity: "WARN",
                   entry_kind: "tool",
-                  message: `Permission requested (${reqDetails.tool_name}): ${reqDetails.command_line || reqDetails.action_title}`,
+                  message: `Permission requested [${task.repository_name} · ${resolvedActiveWindowId}] (${reqDetails.tool_name}): ${reqDetails.command_line || reqDetails.action_title}`,
                 },
               ],
             },
@@ -372,6 +413,11 @@ export async function executeWorkerTask({
           if (!permId) {
             return { decision: "REJECTED", decision_option_id: "deny" };
           }
+          permissionBroker?.bindRequest?.(permId, {
+            task_id: taskId,
+            window_id: resolvedActiveWindowId,
+            acp_session_id: boundSessionId,
+          });
           return waitForPermissionDecision(permId);
         },
         onNextQueuedPrompt: async () => {
@@ -685,9 +731,11 @@ export async function executeWorkerTask({
         changed_files: changedFiles,
         preview,
         cloud_workspace_update: {
+          window_id: resolvedActiveWindowId,
           workspace_path: workspaceDir,
           current_branch: task.feature_branch,
           last_synced_sha: commitRes.commitSha ?? null,
+          active_session_ids: [],
           status: "READY",
         },
         project_memory_update: hasRemoteRepo
@@ -724,6 +772,7 @@ export async function executeWorkerTask({
     throw error;
   } finally {
     taskControlRegistry?.delete(taskId);
+    activeSessionRegistry?.delete(taskId);
     if (workspaceDir && !persistWorkspace) {
       await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
     }

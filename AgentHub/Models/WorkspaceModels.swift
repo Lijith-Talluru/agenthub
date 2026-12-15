@@ -328,6 +328,10 @@ struct CloudWorkspaceRecord: Identifiable, Hashable, Codable, Sendable {
     let isLiveOpen: Bool?
     let isFocusedWindow: Bool?
     let liveSource: String?
+    let windowID: String?
+    let processID: Int?
+    let osWindowHandle: String?
+    let activeSessionIDs: [String]?
     let closedAt: Date?
     let lastActiveAt: Date
 
@@ -355,8 +359,23 @@ struct CloudWorkspaceRecord: Identifiable, Hashable, Codable, Sendable {
         case isLiveOpen = "is_live_open"
         case isFocusedWindow = "is_focused_window"
         case liveSource = "live_source"
+        case windowID = "window_id"
+        case processID = "process_id"
+        case osWindowHandle = "os_window_handle"
+        case activeSessionIDs = "active_session_ids"
         case closedAt = "closed_at"
         case lastActiveAt = "last_active_at"
+    }
+
+    var shortWindowID: String {
+        if let windowID, !windowID.isEmpty {
+            return windowID
+        }
+        return "win_\(String(id.uuidString.prefix(8)).lowercased())"
+    }
+
+    var sessionIdentifiers: [String] {
+        activeSessionIDs ?? []
     }
 
     var isEffectivelyLiveOpen: Bool {

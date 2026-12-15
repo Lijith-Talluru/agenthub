@@ -13,6 +13,7 @@ struct TasksControlView: View {
     @Bindable var environment: AppEnvironment
 
     @State private var selectedFilter: TasksFilterOption = .all
+    @State private var selectedWorkspaceFilterID: UUID?
     @State private var detailTaskID: UUID?
     @State private var diffTask: AgentTask?
     @State private var previewTaskID: UUID?
@@ -22,7 +23,19 @@ struct TasksControlView: View {
     @State private var actionError: String?
 
     private var tasks: [AgentTask] {
-        environment.taskService.tasks
+        guard let wsID = selectedWorkspaceFilterID,
+              let ws = environment.workspaceStore.cloudWorkspaces.first(where: { $0.id == wsID }) else {
+            return environment.taskService.tasks
+        }
+        return environment.taskService.tasks.filter { task in
+            if task.localWorkspaceID == ws.id { return true }
+            if let tw = task.windowID, !tw.isEmpty, tw == ws.shortWindowID { return true }
+            if let tp = task.localWorkspacePath ?? task.acpCwd,
+               tp.caseInsensitiveCompare(ws.workspacePath) == .orderedSame {
+                return true
+            }
+            return false
+        }
     }
 
     private var filteredTasks: [AgentTask] {
@@ -43,6 +56,7 @@ struct TasksControlView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     tasksHeaderCard
+                    windowScopeChips
 
                     Picker("Task Filter", selection: $selectedFilter) {
                         ForEach(TasksFilterOption.allCases) { option in
@@ -127,10 +141,41 @@ struct TasksControlView: View {
             }
         }
         .task {
+            if selectedWorkspaceFilterID == nil {
+                selectedWorkspaceFilterID = environment.selectedWorkspaceID
+            }
             await environment.reloadActiveWorkspaceData()
             if let navID = environment.selectedTaskIDForNavigation {
                 detailTaskID = navID
                 environment.selectedTaskIDForNavigation = nil
+            }
+        }
+    }
+
+    private var windowScopeChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button("All Windows (\(environment.taskService.tasks.count))") {
+                    selectedWorkspaceFilterID = nil
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(selectedWorkspaceFilterID == nil ? .white : AppTheme.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(selectedWorkspaceFilterID == nil ? AppTheme.inkButton : Color.white.opacity(0.92), in: Capsule())
+
+                ForEach(environment.workspaceStore.cloudWorkspaces) { ws in
+                    let isSelected = selectedWorkspaceFilterID == ws.id
+                    Button(ws.displayName) {
+                        selectedWorkspaceFilterID = ws.id
+                        environment.selectedWorkspaceID = ws.id
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isSelected ? .white : AppTheme.textPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(isSelected ? AppTheme.inkButton : Color.white.opacity(0.92), in: Capsule())
+                }
             }
         }
     }

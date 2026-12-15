@@ -1,7 +1,35 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+
+@MainActor
+final class SparkFlowAppDelegate: NSObject, UIApplicationDelegate {
+    weak var environment: AppEnvironment?
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        guard let env = environment else { return }
+        Task { @MainActor in
+            await env.notificationManager.registerAPNsToken(deviceToken, client: env.supabaseClient)
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        environment?.notificationManager.recordAPNsRegistrationError(error)
+    }
+}
+#endif
 
 @main
 struct AgentHubApp: App {
+    #if canImport(UIKit)
+    @UIApplicationDelegateAdaptor(SparkFlowAppDelegate.self) private var appDelegate
+    #endif
     @Environment(\.scenePhase) private var scenePhase
     @State private var environment = AppEnvironment()
     @State private var isShowingSplash = true
@@ -28,6 +56,11 @@ struct AgentHubApp: App {
                     .zIndex(1)
                 }
             }
+            .onAppear {
+                #if canImport(UIKit)
+                appDelegate.environment = environment
+                #endif
+            }
             .onOpenURL { url in
                 environment.handleDeepLink(url)
             }
@@ -39,7 +72,13 @@ struct AgentHubApp: App {
                 }
             }
             .task(id: environment.isLiveSupabaseActive) {
+                #if canImport(UIKit)
+                appDelegate.environment = environment
+                #endif
                 guard environment.isLiveSupabaseActive else { return }
+                await environment.notificationManager.requestAuthorizationAndRegisterForRemoteNotifications()
+                await environment.notificationManager.syncCachedAPNsTokenIfNeeded(client: environment.supabaseClient)
+                await environment.notificationStore.refreshPermissionStatus()
                 await environment.workspaceStore.loadProfiles()
                 await environment.reloadActiveWorkspaceData()
                 await environment.connectRealtime()

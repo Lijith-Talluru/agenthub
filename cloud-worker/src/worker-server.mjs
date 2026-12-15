@@ -26,19 +26,42 @@ export function createWorkerServer({
 } = {}) {
   let currentEndpointUrl = endpointUrl;
   const activeTasks = new Map();
+  const activeSessionRegistry = new Map();
   const taskControlRegistry = new Map();
   const permissionDecisions = new Map();
   const permissionWaiters = new Map();
+  const permissionBindings = new Map();
 
   const permissionBroker = {
+    bindRequest(permissionRequestId, metadata) {
+      if (!permissionRequestId || !metadata) return;
+      permissionBindings.set(permissionRequestId, metadata);
+    },
     deliver(permissionRequestId, decisionPayload) {
-      if (!permissionRequestId) return;
+      if (!permissionRequestId) return false;
+      const binding = permissionBindings.get(permissionRequestId);
+      if (binding) {
+        if (decisionPayload?.task_id && String(decisionPayload.task_id) !== String(binding.task_id)) {
+          console.warn(`[worker-server] Rejected mismatched task_id permission routing for ${permissionRequestId}`);
+          return false;
+        }
+        if (
+          decisionPayload?.acp_session_id &&
+          binding.acp_session_id &&
+          String(decisionPayload.acp_session_id) !== String(binding.acp_session_id)
+        ) {
+          console.warn(`[worker-server] Rejected mismatched acp_session_id permission routing for ${permissionRequestId}`);
+          return false;
+        }
+        permissionBindings.delete(permissionRequestId);
+      }
       permissionDecisions.set(permissionRequestId, decisionPayload);
       const waiters = permissionWaiters.get(permissionRequestId);
       if (waiters) {
         for (const wake of waiters) wake(decisionPayload);
         permissionWaiters.delete(permissionRequestId);
       }
+      return true;
     },
     consumeDecision(permissionRequestId) {
       const hit = permissionDecisions.get(permissionRequestId) ?? null;
@@ -86,11 +109,13 @@ export function createWorkerServer({
           supabaseClient,
           permissionBroker,
           taskControlRegistry,
+          activeSessionRegistry,
         });
       } catch (err) {
         console.error(`[worker-server] task ${taskId} failed:`, err.message);
       } finally {
         activeTasks.delete(taskId);
+        activeSessionRegistry.delete(taskId);
         taskControlRegistry.delete(taskId);
         lastActivityMs = Date.now();
         void sendHeartbeat();
@@ -230,10 +255,18 @@ export function createWorkerServer({
         res.end(JSON.stringify({ error: "permission_request_id is required." }));
         return;
       }
-      permissionBroker.deliver(permId, {
+      const delivered = permissionBroker.deliver(permId, {
+        task_id: payload.task_id ?? null,
+        window_id: payload.window_id ?? null,
+        acp_session_id: payload.acp_session_id ?? null,
         decision: payload.decision,
         decision_option_id: payload.decision_option_id,
       });
+      if (!delivered) {
+        res.writeHead(409, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ delivered: false, error: "Permission routing context mismatch." }));
+        return;
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ delivered: true, permission_request_id: permId }));
       return;
@@ -283,6 +316,7 @@ export function createWorkerServer({
     recoverInterruptedTasks,
     permissionBroker,
     activeTasks,
+    activeSessionRegistry,
   };
 }
 

@@ -46,7 +46,8 @@ struct HomeRemoteView: View {
     }
 
     private var selectedWorkspace: CloudWorkspaceRecord? {
-        if let selectedWorkspaceID, let match = workspaces.first(where: { $0.id == selectedWorkspaceID }) {
+        if let targetID = selectedWorkspaceID ?? environment.selectedWorkspaceID,
+           let match = workspaces.first(where: { $0.id == targetID }) {
             return match
         }
         if let repo = selectedRepo,
@@ -57,7 +58,7 @@ struct HomeRemoteView: View {
            let matchedByPath = workspaces.first(where: { $0.workspacePath.caseInsensitiveCompare(activeTaskPath) == .orderedSame }) {
             return matchedByPath
         }
-        return workspaces.first
+        return workspaces.first(where: { $0.isEffectivelyLiveOpen }) ?? workspaces.first
     }
 
     private var selectedRepo: RepositoryProject? {
@@ -76,13 +77,25 @@ struct HomeRemoteView: View {
     }
 
     private var activeTask: AgentTask? {
+        if let ws = selectedWorkspace {
+            let scoped = tasks.filter { task in
+                if task.localWorkspaceID == ws.id { return true }
+                if let tw = task.windowID, !tw.isEmpty, tw == ws.shortWindowID { return true }
+                if let tp = task.localWorkspacePath ?? task.acpCwd,
+                   tp.caseInsensitiveCompare(ws.workspacePath) == .orderedSame {
+                    return true
+                }
+                return false
+            }
+            if let id = selectedTaskID ?? environment.selectedTaskIDForNavigation,
+               let match = scoped.first(where: { $0.id == id }) {
+                return match
+            }
+            return scoped.first
+        }
         if let id = selectedTaskID ?? environment.selectedTaskIDForNavigation,
            let match = tasks.first(where: { $0.id == id }) {
             return match
-        }
-        if let ws = selectedWorkspace,
-           let wsTask = tasks.first(where: { $0.localWorkspaceID == ws.id || $0.repositoryName == ws.displayName }) {
-            return wsTask
         }
         if let repo = selectedRepo,
            let repoTask = tasks.first(where: { $0.repositoryID == repo.id }) {
@@ -216,7 +229,21 @@ struct HomeRemoteView: View {
             Text("Changes push strictly to the task feature branch. Merging into main requires your explicit GitHub approval.")
         }
         .task {
+            if selectedWorkspaceID == nil {
+                selectedWorkspaceID = environment.selectedWorkspaceID
+            }
             await reloadAll()
+        }
+        .onChange(of: selectedWorkspaceID) { _, newID in
+            if let newID {
+                environment.selectedWorkspaceID = newID
+                selectedTaskID = nil
+            }
+        }
+        .onChange(of: environment.selectedWorkspaceID) { _, newID in
+            if let newID, newID != selectedWorkspaceID {
+                selectedWorkspaceID = newID
+            }
         }
     }
 
@@ -540,7 +567,76 @@ struct HomeRemoteView: View {
                     .accessibilityLabel("Create new project")
                 }
 
-                if let activeWindowName {
+                if !liveWorkspaces.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(liveWorkspaces) { win in
+                                let isChosen = win.id == (selectedWorkspace?.id ?? focusedWS?.id)
+                                Button {
+                                    selectedWorkspaceID = win.id
+                                    environment.selectedWorkspaceID = win.id
+                                    if let linkedRepoID = win.repositoryID {
+                                        selectedRepoID = linkedRepoID
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(win.isFocusedWindow == true ? AppTheme.mutedVermilion : AppTheme.sakuraSuccess)
+                                            .frame(width: 6, height: 6)
+                                        Text(win.displayName)
+                                            .font(.caption2.weight(.bold))
+                                        Text(win.shortWindowID)
+                                            .font(.caption2.monospaced())
+                                            .opacity(0.7)
+                                    }
+                                    .foregroundStyle(isChosen ? .white : AppTheme.textPrimary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(isChosen ? AppTheme.inkButton : AppTheme.subtleSurface, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                if let targetLive = selectedWorkspace ?? focusedWS {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(targetLive.displayName)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text(targetLive.shortWindowID)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.textMuted)
+                            Spacer()
+                            Text("\(liveWorkspaces.count) Open")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(AppTheme.sakuraSuccess)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(AppTheme.successSoft, in: Capsule())
+                        }
+                        Text(targetLive.workspacePath)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(2)
+                        if let tab = targetLive.activeEditorFile ?? targetLive.lastAgentFile {
+                            Text("Active File: \(tab)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.fujiBlue)
+                                .lineLimit(1)
+                        }
+                        NavigationLink {
+                            WorkspaceWindowControlView(environment: environment, workspaceID: targetLive.id)
+                        } label: {
+                            Label("Open Window Control Room", systemImage: "macwindow.badge.plus")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(AppTheme.mutedVermilion)
+                        }
+                        .padding(.top, 2)
+                    }
+                } else if let activeWindowName {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Text(activeWindowName)
@@ -559,12 +655,6 @@ struct HomeRemoteView: View {
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(AppTheme.textSecondary)
                                 .lineLimit(2)
-                        }
-                        if let tab = focusedWS?.activeEditorFile ?? focusedWS?.lastAgentFile {
-                            Text("Active File: \(tab)")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(AppTheme.fujiBlue)
-                                .lineLimit(1)
                         }
                     }
                 } else {

@@ -278,7 +278,9 @@ final class AppEnvironment {
     }
 
     var selectedTab: RootTab = .home
+    var selectedWorkspaceID: UUID?
     var selectedTaskIDForNavigation: UUID?
+    var highlightedPermissionID: UUID?
     var repositories: [RepositoryProject] = []
     var preselectedRepositoryForNewTask: RepositoryProject?
     var isPresentingNewTaskModal: Bool = false
@@ -436,6 +438,8 @@ final class AppEnvironment {
         notificationStore.clearEvents()
         aiUsageStore.resetToUnavailable()
         selectedTaskIDForNavigation = nil
+        highlightedPermissionID = nil
+        selectedWorkspaceID = nil
         selectedTab = .home
     }
 
@@ -488,6 +492,34 @@ final class AppEnvironment {
         selectedTab = .tasks
     }
 
+    func openWorkspaceRoute(workspaceID: UUID?, taskID: UUID?, permissionID: UUID?, windowID: String?) {
+        if let workspaceID {
+            selectedWorkspaceID = workspaceID
+        } else if let windowID,
+                  let match = workspaceStore.cloudWorkspaces.first(where: { $0.shortWindowID == windowID }) {
+            selectedWorkspaceID = match.id
+        } else if let taskID,
+                  let task = taskService.tasks.first(where: { $0.id == taskID }),
+                  let wsID = task.localWorkspaceID {
+            selectedWorkspaceID = wsID
+        }
+
+        if let taskID {
+            selectedTaskIDForNavigation = taskID
+        }
+        highlightedPermissionID = permissionID
+
+        if permissionID != nil {
+            selectedTab = .approvals
+        } else if selectedWorkspaceID != nil {
+            selectedTab = .projects
+        } else if taskID != nil {
+            selectedTab = .tasks
+        } else {
+            selectedTab = .home
+        }
+    }
+
     func handleDeepLink(_ url: URL) {
         guard let link = AgentHubDeepLink.parse(url: url) else { return }
         switch link {
@@ -495,8 +527,13 @@ final class AppEnvironment {
             selectedTab = .home
         case .task(let id):
             openTask(id)
-        case .approval, .pendingApprovals:
+        case .approval(let id):
+            highlightedPermissionID = id
             selectedTab = .approvals
+        case .pendingApprovals:
+            selectedTab = .approvals
+        case .workspaceRoute(let workspaceID, let taskID, let permissionID, let windowID):
+            openWorkspaceRoute(workspaceID: workspaceID, taskID: taskID, permissionID: permissionID, windowID: windowID)
         case .aiUsage, .providerManagement, .budgetSettings, .settings:
             selectedTab = .usage
         default:

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { detectFrameworkAndCommands } from "./project-inspector.mjs";
@@ -109,23 +110,48 @@ export function parseIdeWindowTitle(title) {
   return { projectName: parts[0] || null, activeTab: null };
 }
 
-async function queryRunningAntigravityWindowTitles() {
+export function computeStableWindowId({ workerName = "", workspacePath = "", backupPath = "" } = {}) {
+  const backupBase = backupPath ? path.basename(String(backupPath).trim()) : "";
+  if (/^[a-z0-9]{12,64}$/i.test(backupBase)) {
+    return `win_${backupBase.slice(0, 12).toLowerCase()}`;
+  }
+  const normalizedPath = String(workspacePath || "").trim().toLowerCase().replace(/\\/g, "/");
+  const digest = crypto
+    .createHash("sha256")
+    .update(`${String(workerName || "").trim().toLowerCase()}::${normalizedPath}`)
+    .digest("hex");
+  return `win_${digest.slice(0, 12)}`;
+}
+
+async function queryRunningAntigravityWindows() {
   if (process.platform !== "win32") return [];
+  const psScript = [
+    "$code = 'using System; using System.Runtime.InteropServices; using System.Text; public class SparkWE { public delegate bool EWP(IntPtr h, IntPtr l); [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EWP f, IntPtr l); [DllImport(\"user32.dll\")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr h); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }';",
+    "Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue;",
+    "$pids = [System.Collections.Generic.HashSet[uint32]]::new();",
+    "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'Antigravity' } | ForEach-Object { [void]$pids.Add([uint32]$_.Id) };",
+    "if ($pids.Count -eq 0) { '[]'; exit 0 }",
+    "$out = New-Object System.Collections.ArrayList;",
+    "[SparkWE]::EnumWindows({ param($h, $l) if ([SparkWE]::IsWindowVisible($h)) { $p = [uint32]0; [void][SparkWE]::GetWindowThreadProcessId($h, [ref]$p); if ($pids.Contains($p)) { $sb = New-Object System.Text.StringBuilder 512; [void][SparkWE]::GetWindowText($h, $sb, $sb.Capacity); $t = $sb.ToString(); if ($t) { [void]$out.Add(@{ hwnd=$h.ToInt64(); pid=[int]$p; title=$t }) } } }; return $true }, [IntPtr]::Zero) | Out-Null;",
+    "$out | ConvertTo-Json -Compress",
+  ].join(" ");
   try {
     const { stdout } = await execFileAsync(
       "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'Antigravity' } | ForEach-Object { $_.MainWindowTitle }",
-      ],
-      { timeout: 3000, windowsHide: true },
+      ["-NoProfile", "-NonInteractive", "-Command", psScript],
+      { timeout: 4000, windowsHide: true },
     );
-    return String(stdout || "")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
+    const trimmed = String(stdout || "").trim();
+    if (!trimmed) return [];
+    const parsed = JSON.parse(trimmed);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return list
+      .filter((item) => item && typeof item.title === "string" && item.title.trim())
+      .map((item) => ({
+        hwnd: item.hwnd ? String(item.hwnd) : null,
+        pid: typeof item.pid === "number" ? item.pid : null,
+        title: item.title.trim(),
+      }));
   } catch {
     return [];
   }
@@ -137,14 +163,25 @@ export async function inspectAntigravityIdeState({
     path.join(process.env.APPDATA || "", "Antigravity", "User", "globalStorage", "storage.json"),
   ],
   windowTitlesOverride = null,
+  workerName = "",
 } = {}) {
-  const windowTitles = Array.isArray(windowTitlesOverride)
-    ? windowTitlesOverride
-    : await queryRunningAntigravityWindowTitles();
-  const ideRunning = windowTitles.length > 0;
-  const parsedTitles = windowTitles.map(parseIdeWindowTitle);
+  const runningWindows = Array.isArray(windowTitlesOverride)
+    ? windowTitlesOverride.map((item) =>
+        typeof item === "string"
+          ? { hwnd: null, pid: null, title: item }
+          : { hwnd: item?.hwnd ? String(item.hwnd) : null, pid: item?.pid ?? null, title: String(item?.title || "") },
+      ).filter((w) => w.title)
+    : await queryRunningAntigravityWindows();
 
-  const openFolders = new Map(); // lowerPath -> { path, focused, activeTab }
+  const ideRunning = runningWindows.length > 0;
+  const parsedTitles = runningWindows.map((win) => ({
+    ...parseIdeWindowTitle(win.title),
+    hwnd: win.hwnd,
+    pid: win.pid,
+    rawTitle: win.title,
+  }));
+
+  const openFolders = new Map(); // lowerPath -> { path, windowId, backupPath, pid, hwnd, focused, activeTab }
   let activeWindowPath = null;
   let activeWindowName = null;
 
@@ -164,12 +201,25 @@ export async function inspectAntigravityIdeState({
           const folderPath = decodeFolderUriToPath(win?.folder);
           if (!folderPath || !fs.existsSync(folderPath)) continue;
           const folderName = path.basename(folderPath).toLowerCase();
-          const titleHit = parsedTitles.find((t) => t.projectName && t.projectName.toLowerCase() === folderName);
-          const focused = Boolean(
-            (lastFolder && lastFolder.toLowerCase() === folderPath.toLowerCase()) || titleHit,
+          const titleHit = parsedTitles.find(
+            (t) =>
+              (t.projectName && t.projectName.toLowerCase() === folderName) ||
+              (t.rawTitle && t.rawTitle.toLowerCase().includes(folderName)),
           );
+          // When EnumWindows sees live OS windows, require a matching live window title if titles were enumerated;
+          // this prevents stale/crashed storage.json entries from masquerading as open after a crash.
+          if (parsedTitles.length > 0 && !titleHit) {
+            continue;
+          }
+          const focused = Boolean(lastFolder && lastFolder.toLowerCase() === folderPath.toLowerCase());
+          const backupPath = typeof win?.backupPath === "string" ? win.backupPath : "";
+          const windowId = computeStableWindowId({ workerName, workspacePath: folderPath, backupPath });
           openFolders.set(folderPath.toLowerCase(), {
             path: folderPath,
+            windowId,
+            backupPath,
+            pid: titleHit?.pid ?? null,
+            hwnd: titleHit?.hwnd ? `0x${Number(titleHit.hwnd).toString(16)}` : null,
             focused,
             activeTab: titleHit?.activeTab || null,
           });
@@ -264,7 +314,18 @@ export function resolveDiscoveryRoots(env = process.env, { repoRoot = null } = {
 
 export async function inspectSingleWorkspace(
   wsPath,
-  { recentEvents = [], activeEditorFile = null, isLiveOpen = false, isFocusedWindow = false, liveSource = null } = {},
+  {
+    recentEvents = [],
+    activeEditorFile = null,
+    isLiveOpen = false,
+    isFocusedWindow = false,
+    liveSource = null,
+    windowId = null,
+    processId = null,
+    osWindowHandle = null,
+    activeSessionIds = [],
+    workerName = "",
+  } = {},
 ) {
   const absPath = path.resolve(wsPath);
   const name = path.basename(absPath);
@@ -300,6 +361,10 @@ export async function inspectSingleWorkspace(
 
   return {
     name,
+    window_id: windowId || computeStableWindowId({ workerName, workspacePath: absPath }),
+    process_id: processId ?? null,
+    os_window_handle: osWindowHandle ?? null,
+    active_session_ids: Array.isArray(activeSessionIds) ? activeSessionIds : [],
     project_kind: remoteUrl ? "hybrid" : "local",
     workspace_path: absPath,
     current_branch: branch,
@@ -321,7 +386,14 @@ export async function inspectSingleWorkspace(
 
 export async function discoverLocalWorkspaces(
   roots,
-  { dataDir = null, recentEventsByWorkspace = new Map(), ideState = null, activeTaskPaths = [] } = {},
+  {
+    dataDir = null,
+    recentEventsByWorkspace = new Map(),
+    ideState = null,
+    activeTaskPaths = [],
+    activeSessionsByWorkspace = new Map(),
+    workerName = "",
+  } = {},
 ) {
   const seenPaths = new Set();
   const discovered = [];
@@ -335,7 +407,8 @@ export async function discoverLocalWorkspaces(
     if (seenPaths.has(key) || !fs.existsSync(candidate)) return;
     seenPaths.add(key);
     const ideEntry = openMap.get(key);
-    const acpActive = activeTaskSet.has(key);
+    const sessionIds = activeSessionsByWorkspace.get(key) || [];
+    const acpActive = activeTaskSet.has(key) || sessionIds.length > 0;
     const isLiveOpen = Boolean(ideEntry || acpActive);
     const liveSource = acpActive ? "antigravity_acp" : (ideEntry ? "antigravity_ide" : null);
     const editorFile = ideEntry?.activeTab || signalEditorFile;
@@ -344,8 +417,13 @@ export async function discoverLocalWorkspaces(
       recentEvents: recentEventsByWorkspace.get(key) || [],
       activeEditorFile: editorFile,
       isLiveOpen,
-      isFocusedWindow: Boolean(ideEntry?.focused || acpActive),
+      isFocusedWindow: Boolean(ideEntry?.focused || (acpActive && !ideEntry)),
       liveSource,
+      windowId: ideEntry?.windowId || computeStableWindowId({ workerName, workspacePath: candidate }),
+      processId: ideEntry?.pid ?? null,
+      osWindowHandle: ideEntry?.hwnd ?? null,
+      activeSessionIds: sessionIds,
+      workerName,
     });
     discovered.push(info);
   };

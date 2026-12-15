@@ -20,6 +20,7 @@ struct LiveProjectsView: View {
     @State private var isShowingCreateProject = false
     @State private var isShowingConnections = false
     @State private var detailTaskID: UUID?
+    @State private var pushedWorkspaceID: UUID?
 
     private var allWorkspaces: [CloudWorkspaceRecord] {
         environment.workspaceStore.cloudWorkspaces
@@ -141,6 +142,9 @@ struct LiveProjectsView: View {
             NavigationStack {
                 TaskDetailView(environment: environment, taskID: wrapped.id)
             }
+        }
+        .navigationDestination(item: $pushedWorkspaceID) { wsID in
+            WorkspaceWindowControlView(environment: environment, workspaceID: wsID)
         }
         .task {
             await environment.reloadActiveWorkspaceData()
@@ -271,7 +275,7 @@ struct LiveProjectsView: View {
                                     .background(AppTheme.softBlush, in: Capsule())
                             }
                         }
-                        Text("ID \(shortID) · \(ws.workerName ?? "Windows Host")")
+                        Text("\(ws.shortWindowID) · \(ws.workerName ?? "Windows Host")\(ws.sessionIdentifiers.isEmpty ? "" : " · \(ws.sessionIdentifiers.count) ACP")")
                             .font(.caption2.monospaced())
                             .foregroundStyle(AppTheme.textMuted)
                     }
@@ -374,16 +378,27 @@ struct LiveProjectsView: View {
                 }
 
                 HStack(spacing: 10) {
+                    NavigationLink {
+                        WorkspaceWindowControlView(environment: environment, workspaceID: ws.id)
+                    } label: {
+                        Text("Control Window")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(AppTheme.inkButton, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
                     Button("Send Prompt") {
                         promptTargetWorkspace = ws
                         promptText = ""
                     }
-                    .font(.caption.weight(.bold))
-                    .buttonStyle(.borderedProminent)
-                    .tint(AppTheme.inkButton)
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
 
                     if let linkedTask {
-                        Button("Inspect Session") {
+                        Button("Session") {
                             detailTaskID = linkedTask.id
                         }
                         .font(.caption.weight(.semibold))

@@ -34,6 +34,45 @@ final class RemoteControlStore {
         promptQueue.filter { $0.taskID == taskID }
     }
 
+    func belongs(_ req: PermissionRequestItem, to workspace: CloudWorkspaceRecord, tasks: [AgentTask]) -> Bool {
+        if let reqWsID = req.localWorkspaceID, reqWsID == workspace.id {
+            return true
+        }
+        if let reqWinID = req.windowID, !reqWinID.isEmpty, reqWinID == workspace.shortWindowID {
+            return true
+        }
+        if let reqPath = req.workspacePath,
+           reqPath.caseInsensitiveCompare(workspace.workspacePath) == .orderedSame {
+            return true
+        }
+        if let task = tasks.first(where: { $0.id == req.taskID }) {
+            if task.localWorkspaceID == workspace.id { return true }
+            if let tWin = task.windowID, !tWin.isEmpty, tWin == workspace.shortWindowID { return true }
+            if let tPath = task.localWorkspacePath ?? task.acpCwd,
+               tPath.caseInsensitiveCompare(workspace.workspacePath) == .orderedSame {
+                return true
+            }
+        }
+        return false
+    }
+
+    func pendingPermissions(for workspace: CloudWorkspaceRecord, tasks: [AgentTask]) -> [PermissionRequestItem] {
+        pendingPermissions.filter { belongs($0, to: workspace, tasks: tasks) }
+    }
+
+    func prompts(for workspace: CloudWorkspaceRecord, tasks: [AgentTask]) -> [PromptQueueItem] {
+        let matchingTaskIDs = Set(tasks.filter {
+            $0.localWorkspaceID == workspace.id
+            || ($0.windowID != nil && $0.windowID == workspace.shortWindowID)
+            || (($0.localWorkspacePath ?? $0.acpCwd)?.caseInsensitiveCompare(workspace.workspacePath) == .orderedSame)
+        }.map(\.id))
+        return promptQueue.filter { item in
+            if item.localWorkspaceID == workspace.id { return true }
+            if let win = item.windowID, win == workspace.shortWindowID { return true }
+            return matchingTaskIDs.contains(item.taskID)
+        }
+    }
+
     func clearLocalState() {
         permissionRequests = []
         promptQueue = []
@@ -65,7 +104,14 @@ final class RemoteControlStore {
         promptQueue = (try? await promptsFetch) ?? []
     }
 
-    func decidePermission(id: UUID, decision: PermissionDecisionStatus, note: String? = nil) async {
+    func decidePermission(
+        id: UUID,
+        decision: PermissionDecisionStatus,
+        note: String? = nil,
+        taskID: UUID? = nil,
+        windowID: String? = nil,
+        acpSessionID: String? = nil
+    ) async {
         guard decision == .accepted || decision == .rejected else { return }
         guard isLiveProvider() else {
             errorMessage = "Sign in to decide live permission requests."
@@ -80,6 +126,9 @@ final class RemoteControlStore {
         struct DecideBody: Encodable {
             let action = "decide"
             let permission_request_id: UUID
+            let task_id: UUID?
+            let window_id: String?
+            let acp_session_id: String?
             let decision: String
             let note: String?
         }
@@ -88,10 +137,19 @@ final class RemoteControlStore {
             let worker_notified: Bool?
         }
 
+        let targetPerm = permissionRequests.first(where: { $0.id == id })
+
         do {
             let resp: DecideResp = try await client.invokeFunction(
                 "manage-permissions",
-                body: DecideBody(permission_request_id: id, decision: decision.rawValue, note: note)
+                body: DecideBody(
+                    permission_request_id: id,
+                    task_id: taskID ?? targetPerm?.taskID,
+                    window_id: windowID ?? targetPerm?.windowID,
+                    acp_session_id: acpSessionID ?? targetPerm?.acpSessionID,
+                    decision: decision.rawValue,
+                    note: note
+                )
             )
             if let idx = permissionRequests.firstIndex(where: { $0.id == resp.permission.id }) {
                 permissionRequests[idx] = resp.permission
@@ -104,7 +162,13 @@ final class RemoteControlStore {
         }
     }
 
-    func enqueuePrompt(taskID: UUID, text: String) async throws {
+    func enqueuePrompt(
+        taskID: UUID,
+        text: String,
+        localWorkspaceID: UUID? = nil,
+        windowID: String? = nil,
+        acpSessionID: String? = nil
+    ) async throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard isLiveProvider() else {
@@ -118,6 +182,9 @@ final class RemoteControlStore {
         struct EnqueueBody: Encodable {
             let action = "enqueue"
             let task_id: UUID
+            let local_workspace_id: UUID?
+            let window_id: String?
+            let acp_session_id: String?
             let prompt_text: String
         }
         struct EnqueueResp: Decodable {
@@ -127,7 +194,13 @@ final class RemoteControlStore {
 
         let res: EnqueueResp = try await client.invokeFunction(
             "manage-prompts",
-            body: EnqueueBody(task_id: taskID, prompt_text: trimmed)
+            body: EnqueueBody(
+                task_id: taskID,
+                local_workspace_id: localWorkspaceID,
+                window_id: windowID,
+                acp_session_id: acpSessionID,
+                prompt_text: trimmed
+            )
         )
         promptQueue.append(res.prompt)
         statusMessage = res.dispatched == true ? "Sent prompt to Antigravity in cloud." : "Instruction queued for active Antigravity session."

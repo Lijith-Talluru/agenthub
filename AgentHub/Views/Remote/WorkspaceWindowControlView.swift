@@ -1,0 +1,627 @@
+import SwiftUI
+
+struct WorkspaceWindowControlView: View {
+    @Bindable var environment: AppEnvironment
+    let workspaceID: UUID
+
+    @State private var activeWorkspaceID: UUID
+    @State private var selectedSessionTaskID: UUID?
+    @State private var startNewSessionMode = false
+    @State private var promptDraft: String = ""
+    @State private var speechService = SpeechPromptService()
+    @State private var isSubmitting = false
+    @State private var feedbackMessage: String?
+    @State private var errorMessage: String?
+    @State private var detailTaskID: UUID?
+    @State private var diffTask: AgentTask?
+
+    init(environment: AppEnvironment, workspaceID: UUID) {
+        self.environment = environment
+        self.workspaceID = workspaceID
+        _activeWorkspaceID = State(initialValue: workspaceID)
+    }
+
+    private var allWorkspaces: [CloudWorkspaceRecord] {
+        environment.workspaceStore.cloudWorkspaces
+    }
+
+    private var workspace: CloudWorkspaceRecord? {
+        allWorkspaces.first(where: { $0.id == activeWorkspaceID })
+    }
+
+    private var liveWindows: [CloudWorkspaceRecord] {
+        allWorkspaces.filter { $0.isEffectivelyLiveOpen }
+    }
+
+    private var windowTasks: [AgentTask] {
+        guard let ws = workspace else { return [] }
+        return environment.taskService.tasks.filter { task in
+            if task.localWorkspaceID == ws.id { return true }
+            if let tw = task.windowID, !tw.isEmpty, tw == ws.shortWindowID { return true }
+            if let tp = task.localWorkspacePath ?? task.acpCwd,
+               tp.caseInsensitiveCompare(ws.workspacePath) == .orderedSame {
+                return true
+            }
+            return false
+        }
+    }
+
+    private var selectedSessionTask: AgentTask? {
+        if startNewSessionMode { return nil }
+        if let selectedSessionTaskID,
+           let match = windowTasks.first(where: { $0.id == selectedSessionTaskID }) {
+            return match
+        }
+        return windowTasks.first
+    }
+
+    private var windowPendingApprovals: [PermissionRequestItem] {
+        guard let ws = workspace else { return [] }
+        return environment.remoteControlStore.pendingPermissions(for: ws, tasks: environment.taskService.tasks)
+    }
+
+    private var scopedPromptQueue: [PromptQueueItem] {
+        if let session = selectedSessionTask {
+            return environment.remoteControlStore.prompts(for: session.id)
+        }
+        guard let ws = workspace else { return [] }
+        return environment.remoteControlStore.prompts(for: ws, tasks: environment.taskService.tasks)
+    }
+
+    var body: some View {
+        SakuraScreenScaffold(topHeight: 165, topOpacity: 0.40, bottomHeight: 130) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if liveWindows.count > 1 {
+                        liveWindowSwitcherBar
+                    }
+
+                    if let ws = workspace {
+                        windowIdentityCard(ws)
+
+                        if let feedbackMessage {
+                            statusBanner(feedbackMessage, isError: false)
+                        }
+                        if let errorMessage ?? environment.remoteControlStore.errorMessage {
+                            statusBanner(errorMessage ?? environment.remoteControlStore.errorMessage ?? "", isError: true)
+                        }
+
+                        if !windowPendingApprovals.isEmpty {
+                            windowApprovalsSection(ws)
+                        }
+
+                        sessionAndPromptCard(ws)
+                        windowFileActivityCard(ws)
+                        windowTasksAndLogsCard(ws)
+                    } else {
+                        SectionCard(padding: 18) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Workspace Window Closed or Unavailable")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text("This Antigravity window was closed or is not currently available in the workspace list.")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 28)
+            }
+            .refreshable {
+                await refreshWindowContext()
+            }
+        }
+        .navigationTitle(workspace?.displayName ?? "Window Control")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: Binding(
+            get: { detailTaskID.map { WindowIdentifiableUUID(id: $0) } },
+            set: { detailTaskID = $0?.id }
+        )) { wrapped in
+            NavigationStack {
+                TaskDetailView(environment: environment, taskID: wrapped.id)
+            }
+        }
+        .sheet(item: $diffTask) { task in
+            NavigationStack {
+                CodeDiffView(task: task)
+            }
+        }
+        .task {
+            environment.selectedWorkspaceID = activeWorkspaceID
+            await refreshWindowContext()
+        }
+        .onChange(of: activeWorkspaceID) { _, newID in
+            environment.selectedWorkspaceID = newID
+            selectedSessionTaskID = nil
+            startNewSessionMode = false
+            promptDraft = ""
+            feedbackMessage = nil
+            errorMessage = nil
+            Task { await refreshWindowContext() }
+        }
+    }
+
+    private var liveWindowSwitcherBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(liveWindows) { win in
+                    let isSelected = win.id == activeWorkspaceID
+                    Button {
+                        activeWorkspaceID = win.id
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(isSelected ? AppTheme.mutedVermilion : AppTheme.sakuraSuccess)
+                                .frame(width: 7, height: 7)
+                            Text(win.displayName)
+                                .font(.caption.weight(.bold))
+                            Text(win.shortWindowID)
+                                .font(.caption2.monospaced())
+                                .opacity(0.75)
+                        }
+                        .foregroundStyle(isSelected ? .white : AppTheme.textPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(isSelected ? AppTheme.inkButton : Color.white.opacity(0.92), in: Capsule())
+                        .overlay(Capsule().strokeBorder(isSelected ? AppTheme.inkButton : AppTheme.hairlineBorder, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func windowIdentityCard(_ ws: CloudWorkspaceRecord) -> some View {
+        let allSessions = Array(Set(ws.sessionIdentifiers + windowTasks.compactMap(\.antigravitySessionID))).sorted()
+        return SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(ws.displayName)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            if ws.isFocusedWindow == true {
+                                Text("FOCUSED")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(AppTheme.mutedVermilion)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(AppTheme.softBlush, in: Capsule())
+                            }
+                        }
+                        Text("Window \(ws.shortWindowID)\(ws.processID.map { " · PID \($0)" } ?? "")\(ws.osWindowHandle.map { " · \($0)" } ?? "")")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(AppTheme.textMuted)
+                    }
+                    Spacer()
+                    Text(ws.liveStatusLabel)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(ws.isEffectivelyLiveOpen ? AppTheme.sakuraSuccess : AppTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ws.isEffectivelyLiveOpen ? AppTheme.successSoft : AppTheme.subtleSurface, in: Capsule())
+                }
+
+                Text(ws.workspacePath)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .textSelection(.enabled)
+
+                HStack(spacing: 10) {
+                    Label(ws.currentBranch, systemImage: "arrow.triangle.branch")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    if let fw = ws.framework, !fw.isEmpty {
+                        Text(fw)
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    Text(ws.isDirty == true ? "Modified" : "Clean")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(ws.isDirty == true ? AppTheme.warning : AppTheme.sakuraSuccess)
+                }
+
+                if !allSessions.isEmpty {
+                    Text("ACP Sessions: \(allSessions.map { String($0.prefix(10)) }.joined(separator: ", "))")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(AppTheme.fujiBlue)
+                        .lineLimit(2)
+                }
+            }
+        }
+    }
+
+    private func windowApprovalsSection(_ ws: CloudWorkspaceRecord) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Pending Approvals for \(ws.displayName) (\(windowPendingApprovals.count))")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(AppTheme.mutedVermilion)
+
+            ForEach(windowPendingApprovals) { req in
+                SectionCard(padding: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label(req.toolName, systemImage: "hand.raised.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer()
+                            Text(req.riskLevel.displayLabel)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(AppTheme.mutedVermilion)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(AppTheme.dangerSoft, in: Capsule())
+                        }
+
+                        Text("Window \(req.windowID ?? ws.shortWindowID) · Session \(req.acpSessionID.map { String($0.prefix(8)) } ?? "active")")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(AppTheme.textMuted)
+
+                        Text(req.actionTitle)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(AppTheme.textPrimary)
+
+                        if let cmd = req.commandLine, !cmd.isEmpty {
+                            Text(cmd)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(AppTheme.consoleText)
+                                .padding(9)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(AppTheme.consoleBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+
+                        if !req.affectedFiles.isEmpty {
+                            Text("Files: \(req.affectedFiles.joined(separator: ", "))")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button("Reject") {
+                                Task {
+                                    await environment.remoteControlStore.decidePermission(
+                                        id: req.id,
+                                        decision: .rejected,
+                                        taskID: req.taskID,
+                                        windowID: req.windowID ?? ws.shortWindowID,
+                                        acpSessionID: req.acpSessionID
+                                    )
+                                    await refreshWindowContext()
+                                }
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(AppTheme.mutedVermilion)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(AppTheme.softBlush, in: Capsule())
+
+                            Button("Approve") {
+                                Task {
+                                    await environment.remoteControlStore.decidePermission(
+                                        id: req.id,
+                                        decision: .accepted,
+                                        taskID: req.taskID,
+                                        windowID: req.windowID ?? ws.shortWindowID,
+                                        acpSessionID: req.acpSessionID
+                                    )
+                                    await refreshWindowContext()
+                                }
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(AppTheme.inkButton, in: Capsule())
+                        }
+                        .disabled(environment.remoteControlStore.isMutating)
+                    }
+                }
+            }
+        }
+    }
+
+    private func sessionAndPromptCard(_ ws: CloudWorkspaceRecord) -> some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Window-Scoped Prompt")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Menu {
+                        Button("New ACP Session") {
+                            startNewSessionMode = true
+                            selectedSessionTaskID = nil
+                        }
+                        if !windowTasks.isEmpty {
+                            Section("Existing Sessions in \(ws.displayName)") {
+                                ForEach(windowTasks) { task in
+                                    Button("#\(task.displayNumber) · \(task.antigravitySessionID.map { String($0.prefix(8)) } ?? "ACP") — \(task.title)") {
+                                        startNewSessionMode = false
+                                        selectedSessionTaskID = task.id
+                                        Task { _ = try? await environment.taskService.fetchTask(id: task.id) }
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(selectedSessionTask.map { "Session #\($0.displayNumber)" } ?? "New Session")
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                        }
+                        .foregroundStyle(AppTheme.mutedVermilion)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(AppTheme.softBlush, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text("Routed strictly to \(ws.displayName) (\(ws.shortWindowID))\(selectedSessionTask?.antigravitySessionID.map { " · ACP \(String($0.prefix(8)))" } ?? "")")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(AppTheme.textMuted)
+
+                TextField("Send instruction strictly to \(ws.displayName)…", text: $promptDraft, axis: .vertical)
+                    .lineLimit(3...6)
+                    .font(.subheadline)
+                    .padding(11)
+                    .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            await speechService.toggleRecording { txt in
+                                promptDraft = txt
+                            }
+                        }
+                    } label: {
+                        Label(speechService.isRecording ? "Stop" : "Voice", systemImage: speechService.isRecording ? "stop.circle.fill" : "mic.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(speechService.isRecording ? AppTheme.mutedVermilion : AppTheme.textPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(AppTheme.subtleSurface, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    InkPillButton(
+                        title: isSubmitting ? "Routing…" : (selectedSessionTask != nil ? "Send to Selected Session" : "Start Session in Window"),
+                        trailingSymbol: "arrow.up.circle.fill",
+                        isDisabled: promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting
+                    ) {
+                        Task { await submitWindowPrompt(ws) }
+                    }
+                }
+
+                if !scopedPromptQueue.isEmpty {
+                    Divider()
+                    Text("Session Prompt Queue (\(scopedPromptQueue.count))")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                    ForEach(scopedPromptQueue.prefix(5)) { item in
+                        HStack {
+                            Text("#\(item.position)")
+                                .font(.caption2.monospaced().weight(.bold))
+                                .foregroundStyle(AppTheme.textMuted)
+                            Text(item.promptText)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .lineLimit(2)
+                            Spacer()
+                            Text(item.status.displayLabel)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.fujiBlue)
+                            if item.status == .queued {
+                                Button("Cancel") {
+                                    Task { try? await environment.remoteControlStore.cancelQueuedPrompt(id: item.id) }
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.mutedVermilion)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func windowFileActivityCard(_ ws: CloudWorkspaceRecord) -> some View {
+        let events = ws.recentFileEvents ?? []
+        let changed = ws.changedFilesSummary ?? []
+
+        return SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Workspace File Activity", systemImage: "doc.text.magnifyingglass")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(AppTheme.textSecondary)
+
+                Text("Active Editor Tab: \(ws.activeEditorFile ?? "Unavailable")")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(ws.activeEditorFile != nil ? AppTheme.textPrimary : AppTheme.textMuted)
+                Text("Last Agent File: \(ws.lastAgentFile.map { "\($0) (\(ws.lastAgentAction ?? "accessed"))" } ?? "None yet")")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(ws.lastAgentFile != nil ? AppTheme.textPrimary : AppTheme.textMuted)
+                Text("Recently Modified: \(ws.recentlyModifiedFile ?? "None")")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(ws.recentlyModifiedFile != nil ? AppTheme.textPrimary : AppTheme.textMuted)
+
+                if !events.isEmpty {
+                    Divider()
+                    ForEach(events.prefix(6)) { evt in
+                        HStack(spacing: 6) {
+                            Text(evt.action.uppercased())
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(AppTheme.mutedVermilion)
+                            Text(evt.filePath)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(evt.source)
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textMuted)
+                        }
+                    }
+                } else if !changed.isEmpty {
+                    Divider()
+                    ForEach(changed.prefix(6)) { item in
+                        HStack(spacing: 6) {
+                            Text(item.status)
+                                .font(.caption2.monospaced().weight(.bold))
+                                .foregroundStyle(AppTheme.mutedVermilion)
+                            Text(item.path)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func windowTasksAndLogsCard(_ ws: CloudWorkspaceRecord) -> some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Tasks, Plans & Logs in \(ws.displayName) (\(windowTasks.count))")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(AppTheme.textSecondary)
+
+                if windowTasks.isEmpty {
+                    Text("No tasks recorded yet for \(ws.displayName). Send an instruction above to launch an Antigravity session in this window.")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                } else {
+                    ForEach(windowTasks.prefix(8)) { task in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("#\(task.displayNumber) · \(task.title)")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .lineLimit(2)
+                                Spacer()
+                                StatusBadge(status: task.status, compact: true)
+                            }
+                            if let sid = task.antigravitySessionID {
+                                Text("ACP Session: \(sid)")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(AppTheme.fujiBlue)
+                            }
+                            if let plan = task.planSummary, !plan.isEmpty {
+                                Text("Plan:\n\(plan)")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .lineLimit(4)
+                            }
+                            if !task.logs.isEmpty {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ForEach(task.logs.suffix(5)) { entry in
+                                        Text("[\(entry.entryKind.rawValue.uppercased())] \(entry.message)")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            HStack(spacing: 8) {
+                                Button("Inspect Full Session") {
+                                    detailTaskID = task.id
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.bordered)
+                                if !task.changedFiles.isEmpty {
+                                    Button("Diffs (\(task.changedFiles.count))") {
+                                        diffTask = task
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .background(Color.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshWindowContext() async {
+        await environment.reloadActiveWorkspaceData()
+        if let activeID = selectedSessionTask?.id {
+            _ = try? await environment.taskService.fetchTask(id: activeID)
+        }
+    }
+
+    private func submitWindowPrompt(_ ws: CloudWorkspaceRecord) async {
+        let trimmed = promptDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        speechService.stopRecording()
+        isSubmitting = true
+        errorMessage = nil
+        feedbackMessage = nil
+        defer { isSubmitting = false }
+
+        do {
+            if let existingSession = selectedSessionTask {
+                try await environment.remoteControlStore.enqueuePrompt(
+                    taskID: existingSession.id,
+                    text: trimmed,
+                    localWorkspaceID: ws.id,
+                    windowID: ws.shortWindowID,
+                    acpSessionID: existingSession.antigravitySessionID
+                )
+                promptDraft = ""
+                feedbackMessage = "Prompt routed to \(ws.displayName) (\(ws.shortWindowID)) · Session #\(existingSession.displayNumber)."
+            } else {
+                let linkedRepo = ws.repositoryID.flatMap { rid in
+                    environment.repositories.first(where: { $0.id == rid })
+                }
+                let created = try await environment.taskService.submitNewTask(
+                    NewTaskSubmission(
+                        repository: linkedRepo,
+                        localWorkspace: ws,
+                        providerKind: .antigravitySDK,
+                        selectedModel: "agy-pro-default",
+                        prompt: trimmed,
+                        baseBranch: ws.currentBranch,
+                        autoFallbackEnabled: false,
+                        workspaceProfileID: environment.workspaceStore.activeProfile?.id,
+                        antigravityAccountID: environment.workspaceStore.activeAntigravityAccount?.id,
+                        githubConnectionID: linkedRepo?.githubConnectionID ?? environment.workspaceStore.activeGitHubConnection?.id,
+                        executionTarget: .containerWorker
+                    )
+                )
+                promptDraft = ""
+                startNewSessionMode = false
+                selectedSessionTaskID = created.id
+                feedbackMessage = "Started Session #\(created.displayNumber) strictly in \(ws.displayName) (\(ws.shortWindowID))."
+            }
+            await refreshWindowContext()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func statusBanner(_ text: String, isError: Bool) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(isError ? AppTheme.mutedVermilion : AppTheme.sakuraSuccess)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background((isError ? AppTheme.dangerSoft : AppTheme.successSoft), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+private struct WindowIdentifiableUUID: Identifiable {
+    let id: UUID
+}

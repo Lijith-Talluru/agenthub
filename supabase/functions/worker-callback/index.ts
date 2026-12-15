@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
 import { isValidCloudPreviewUrl, verifyHmacSha256 } from "../_shared/security.ts";
+import { sendApnsPushForEvent } from "../_shared/apns.ts";
 
 const REVIEW_PROMPT_MESSAGE = "Your latest version is ready! Review the preview. Would you like any changes?";
 
@@ -91,6 +92,10 @@ Deno.serve(async (req: Request) => {
             is_live_open: isLiveOpen,
             is_focused_window: Boolean(ws.is_focused_window ?? false),
             live_source: ws.live_source ? String(ws.live_source) : null,
+            window_id: ws.window_id ? String(ws.window_id) : null,
+            process_id: typeof ws.process_id === "number" ? ws.process_id : null,
+            os_window_handle: ws.os_window_handle ? String(ws.os_window_handle) : null,
+            active_session_ids: Array.isArray(ws.active_session_ids) ? ws.active_session_ids.slice(0, 20) : [],
             status: String(ws.status ?? (isLiveOpen ? "RUNNING" : "READY")),
             last_active_at: ws.last_active_at ? String(ws.last_active_at) : nowIso,
           };
@@ -120,6 +125,7 @@ Deno.serve(async (req: Request) => {
                   is_live_open: false,
                   is_focused_window: false,
                   live_source: null,
+                  active_session_ids: [],
                   closed_at: nowIso,
                   status: "IDLE",
                 })
@@ -168,6 +174,7 @@ Deno.serve(async (req: Request) => {
   if (payload.plan_summary !== undefined) updates.plan_summary = payload.plan_summary;
   if (payload.agent_explanation !== undefined) updates.agent_explanation = payload.agent_explanation;
   if (payload.antigravity_session_id) updates.antigravity_session_id = payload.antigravity_session_id;
+  if (payload.window_id) updates.window_id = payload.window_id;
   if (payload.acp_cwd) updates.acp_cwd = payload.acp_cwd;
   if (payload.antigravity_tier) updates.antigravity_tier = payload.antigravity_tier;
   if (payload.last_usage_snapshot !== undefined) updates.last_usage_snapshot = payload.last_usage_snapshot;
@@ -257,6 +264,8 @@ Deno.serve(async (req: Request) => {
     if (cw.last_agent_at) upsertBody.last_agent_at = String(cw.last_agent_at);
     if (cw.recently_modified_file) upsertBody.recently_modified_file = String(cw.recently_modified_file);
     if (cw.recently_modified_at) upsertBody.recently_modified_at = String(cw.recently_modified_at);
+    if (cw.window_id) upsertBody.window_id = String(cw.window_id);
+    if (Array.isArray(cw.active_session_ids)) upsertBody.active_session_ids = cw.active_session_ids.slice(0, 20);
     if (Array.isArray(cw.recent_file_events)) upsertBody.recent_file_events = cw.recent_file_events.slice(0, 25);
     if (Array.isArray(cw.changed_files_summary)) upsertBody.changed_files_summary = cw.changed_files_summary.slice(0, 30);
     if (typeof cw.is_dirty === "boolean") upsertBody.is_dirty = cw.is_dirty;
@@ -405,19 +414,39 @@ Deno.serve(async (req: Request) => {
       context: String(q.context ?? ""),
       status: "PENDING",
     });
+    const resolvedWindowId = String(payload.window_id ?? task.window_id ?? "");
+    const resolvedWorkspaceId = task.local_workspace_id ? String(task.local_workspace_id) : null;
     await supabase.from("notifications").insert({
       user_id: task.user_id,
       workspace_profile_id: task.workspace_profile_id ?? null,
+      local_workspace_id: resolvedWorkspaceId,
+      window_id: resolvedWindowId || null,
       task_id: taskId,
       category: "AGENT_NEEDS_INPUT",
       title: String(q.question ?? "Agent needs your input"),
       subtitle: `${task.repository_name} · ${task.title}`,
-      body: String(q.context ?? "Open AgentHub to reply."),
+      body: String(q.context ?? "Open SparkFlow to reply."),
       project_name: task.repository_name,
       provider_kind: String(payload.provider_kind ?? task.provider_kind),
       metadata_badge: "Input Needed",
     });
+    await sendApnsPushForEvent(supabase, {
+      userId: String(task.user_id),
+      category: "AGENT_NEEDS_INPUT",
+      title: `${task.repository_name} — Agent Needs Input`,
+      subtitle: task.title,
+      body: "Antigravity asked a question. Tap to reply in context.",
+      taskId,
+      localWorkspaceId: resolvedWorkspaceId,
+      windowId: resolvedWindowId || null,
+      acpSessionId: String(payload.antigravity_session_id ?? task.antigravity_session_id ?? "") || null,
+      deepLink: `sparkflow://task/${taskId}${resolvedWorkspaceId ? `?workspace_id=${resolvedWorkspaceId}` : ""}`,
+    });
   }
+
+  const eventWindowId = String(payload.window_id ?? task.window_id ?? "");
+  const eventWorkspaceId = task.local_workspace_id ? String(task.local_workspace_id) : null;
+  const eventSessionId = String(payload.antigravity_session_id ?? task.antigravity_session_id ?? "") || null;
 
   if (payload.status === "REVIEW_REQUIRED" && task.status !== "REVIEW_REQUIRED") {
     await supabase.from("task_messages").insert({
@@ -432,6 +461,8 @@ Deno.serve(async (req: Request) => {
     await supabase.from("notifications").insert({
       user_id: task.user_id,
       workspace_profile_id: task.workspace_profile_id ?? null,
+      local_workspace_id: eventWorkspaceId,
+      window_id: eventWindowId || null,
       task_id: taskId,
       category: "TASK_APPROVAL",
       title: `${task.title} is ready!`,
@@ -440,6 +471,45 @@ Deno.serve(async (req: Request) => {
       project_name: task.repository_name,
       provider_kind: String(payload.provider_kind ?? task.provider_kind),
       metadata_badge: previewUrlToAttach ? "Preview Ready" : "Review",
+    });
+    await sendApnsPushForEvent(supabase, {
+      userId: String(task.user_id),
+      category: "TASK_APPROVAL",
+      title: `${task.repository_name} — Ready for Review`,
+      subtitle: task.title,
+      body: previewUrlToAttach ? "Preview deployment and checks completed." : "Changes and verification checks completed.",
+      taskId,
+      localWorkspaceId: eventWorkspaceId,
+      windowId: eventWindowId || null,
+      acpSessionId: eventSessionId,
+      deepLink: `sparkflow://task/${taskId}${eventWorkspaceId ? `?workspace_id=${eventWorkspaceId}` : ""}`,
+    });
+  } else if (payload.status === "COMPLETED" && task.status !== "COMPLETED") {
+    await supabase.from("notifications").insert({
+      user_id: task.user_id,
+      workspace_profile_id: task.workspace_profile_id ?? null,
+      local_workspace_id: eventWorkspaceId,
+      window_id: eventWindowId || null,
+      task_id: taskId,
+      category: "AGENT_COMPLETED",
+      title: `${task.title} completed`,
+      subtitle: task.repository_name,
+      body: "Antigravity finished executing in this workspace.",
+      project_name: task.repository_name,
+      provider_kind: String(payload.provider_kind ?? task.provider_kind),
+      metadata_badge: "Completed",
+    });
+    await sendApnsPushForEvent(supabase, {
+      userId: String(task.user_id),
+      category: "AGENT_COMPLETED",
+      title: `${task.repository_name} — Task Completed`,
+      subtitle: task.title,
+      body: "Open SparkFlow to inspect files and results.",
+      taskId,
+      localWorkspaceId: eventWorkspaceId,
+      windowId: eventWindowId || null,
+      acpSessionId: eventSessionId,
+      deepLink: `sparkflow://task/${taskId}${eventWorkspaceId ? `?workspace_id=${eventWorkspaceId}` : ""}`,
     });
   } else if (payload.status === "PR_CREATED" && payload.pull_request_number && task.status !== "PR_CREATED") {
     await supabase.from("task_messages").insert({
@@ -454,6 +524,8 @@ Deno.serve(async (req: Request) => {
     await supabase.from("notifications").insert({
       user_id: task.user_id,
       workspace_profile_id: task.workspace_profile_id ?? null,
+      local_workspace_id: eventWorkspaceId,
+      window_id: eventWindowId || null,
       task_id: taskId,
       category: "AGENT_COMPLETED",
       title: `PR #${payload.pull_request_number} opened`,
@@ -463,10 +535,24 @@ Deno.serve(async (req: Request) => {
       provider_kind: String(payload.provider_kind ?? task.provider_kind),
       metadata_badge: `PR #${payload.pull_request_number}`,
     });
+    await sendApnsPushForEvent(supabase, {
+      userId: String(task.user_id),
+      category: "AGENT_COMPLETED",
+      title: `${task.repository_name} — PR #${payload.pull_request_number} Opened`,
+      subtitle: task.title,
+      body: `Feature branch pushed. Merge awaits explicit approval.`,
+      taskId,
+      localWorkspaceId: eventWorkspaceId,
+      windowId: eventWindowId || null,
+      acpSessionId: eventSessionId,
+      deepLink: `sparkflow://task/${taskId}${eventWorkspaceId ? `?workspace_id=${eventWorkspaceId}` : ""}`,
+    });
   } else if (payload.status === "FAILED" && task.status !== "FAILED") {
     await supabase.from("notifications").insert({
       user_id: task.user_id,
       workspace_profile_id: task.workspace_profile_id ?? null,
+      local_workspace_id: eventWorkspaceId,
+      window_id: eventWindowId || null,
       task_id: taskId,
       category: "AGENT_FAILED",
       title: `${task.title} failed`,
@@ -476,16 +562,40 @@ Deno.serve(async (req: Request) => {
       provider_kind: String(payload.provider_kind ?? task.provider_kind),
       metadata_badge: "Failed",
     });
+    await sendApnsPushForEvent(supabase, {
+      userId: String(task.user_id),
+      category: "AGENT_FAILED",
+      title: `${task.repository_name} — Task Failed`,
+      subtitle: task.title,
+      body: "An execution error occurred. Open SparkFlow to inspect logs.",
+      taskId,
+      localWorkspaceId: eventWorkspaceId,
+      windowId: eventWindowId || null,
+      acpSessionId: eventSessionId,
+      deepLink: `sparkflow://task/${taskId}${eventWorkspaceId ? `?workspace_id=${eventWorkspaceId}` : ""}`,
+    });
   }
 
   let createdPermissionId: string | null = null;
+  let apnsResult = null;
   if (payload.permission_request && typeof payload.permission_request === "object") {
     const pr = payload.permission_request as Record<string, unknown>;
+    const permWindowId = pr.window_id ? String(pr.window_id) : (eventWindowId || null);
+    const permWorkspaceId = pr.local_workspace_id ? String(pr.local_workspace_id) : eventWorkspaceId;
+    const permWorkspacePath = pr.workspace_path ? String(pr.workspace_path) : (task.local_workspace_path ?? null);
+    const permProjectName = pr.project_name ? String(pr.project_name) : task.repository_name;
+    const permSessionId = pr.acp_session_id ? String(pr.acp_session_id) : eventSessionId;
+
     const { data: insertedPerm, error: permInsErr } = await supabase
       .from("permission_requests")
       .insert({
         user_id: task.user_id,
         workspace_profile_id: task.workspace_profile_id ?? null,
+        local_workspace_id: permWorkspaceId,
+        window_id: permWindowId,
+        workspace_path: permWorkspacePath,
+        project_name: permProjectName,
+        acp_session_id: permSessionId,
         task_id: taskId,
         tool_call_id: String(pr.tool_call_id ?? ""),
         rpc_request_id: String(pr.rpc_request_id ?? ""),
@@ -511,14 +621,35 @@ Deno.serve(async (req: Request) => {
     await supabase.from("notifications").insert({
       user_id: task.user_id,
       workspace_profile_id: task.workspace_profile_id ?? null,
+      local_workspace_id: permWorkspaceId,
+      window_id: permWindowId,
+      permission_request_id: createdPermissionId,
       task_id: taskId,
       category: "TASK_APPROVAL",
       title: `Permission required: ${String(pr.tool_name ?? "Antigravity Action")}`,
-      subtitle: `${task.repository_name} · ${task.title}`,
+      subtitle: `${permProjectName} · ${task.title}`,
       body: String(pr.command_line ?? pr.action_title ?? "Tap Accept or Reject in SparkFlow."),
-      project_name: task.repository_name,
+      project_name: permProjectName,
       provider_kind: String(payload.provider_kind ?? task.provider_kind),
       metadata_badge: "Permission",
+    });
+
+    // Never expose raw command arguments in remote APNs alert text; route directly via deep link.
+    const deepParams = new URLSearchParams({ task_id: taskId });
+    if (permWorkspaceId) deepParams.set("workspace_id", permWorkspaceId);
+    if (permWindowId) deepParams.set("window_id", permWindowId);
+    apnsResult = await sendApnsPushForEvent(supabase, {
+      userId: String(task.user_id),
+      category: "TASK_APPROVAL",
+      title: `${permProjectName} — Approval Required`,
+      subtitle: String(pr.tool_name ?? "Antigravity Action"),
+      body: `${String(pr.risk_level ?? "medium").toUpperCase()} risk action awaiting your decision.`,
+      taskId,
+      localWorkspaceId: permWorkspaceId,
+      windowId: permWindowId,
+      permissionRequestId: createdPermissionId,
+      acpSessionId: permSessionId,
+      deepLink: `sparkflow://approval/${createdPermissionId}?${deepParams.toString()}`,
     });
   }
 
@@ -534,5 +665,10 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  return jsonResponse({ ok: true, task_id: taskId, permission_request_id: createdPermissionId });
+  return jsonResponse({
+    ok: true,
+    task_id: taskId,
+    permission_request_id: createdPermissionId,
+    apns: apnsResult,
+  });
 });

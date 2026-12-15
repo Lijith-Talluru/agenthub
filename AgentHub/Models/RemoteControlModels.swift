@@ -37,6 +37,11 @@ enum PermissionRiskLevel: String, Codable, Hashable, Sendable {
 struct PermissionRequestItem: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
     let taskID: UUID
+    let localWorkspaceID: UUID?
+    let windowID: String?
+    let workspacePath: String?
+    let projectName: String?
+    let acpSessionID: String?
     let toolCallID: String
     let rpcRequestID: String
     let toolName: String
@@ -55,6 +60,11 @@ struct PermissionRequestItem: Identifiable, Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, arguments, options, status
         case taskID = "task_id"
+        case localWorkspaceID = "local_workspace_id"
+        case windowID = "window_id"
+        case workspacePath = "workspace_path"
+        case projectName = "project_name"
+        case acpSessionID = "acp_session_id"
         case toolCallID = "tool_call_id"
         case rpcRequestID = "rpc_request_id"
         case toolName = "tool_name"
@@ -71,6 +81,11 @@ struct PermissionRequestItem: Identifiable, Codable, Hashable, Sendable {
     init(
         id: UUID,
         taskID: UUID,
+        localWorkspaceID: UUID? = nil,
+        windowID: String? = nil,
+        workspacePath: String? = nil,
+        projectName: String? = nil,
+        acpSessionID: String? = nil,
         toolCallID: String,
         rpcRequestID: String,
         toolName: String,
@@ -88,6 +103,11 @@ struct PermissionRequestItem: Identifiable, Codable, Hashable, Sendable {
     ) {
         self.id = id
         self.taskID = taskID
+        self.localWorkspaceID = localWorkspaceID
+        self.windowID = windowID
+        self.workspacePath = workspacePath
+        self.projectName = projectName
+        self.acpSessionID = acpSessionID
         self.toolCallID = toolCallID
         self.rpcRequestID = rpcRequestID
         self.toolName = toolName
@@ -108,6 +128,11 @@ struct PermissionRequestItem: Identifiable, Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         taskID = try c.decode(UUID.self, forKey: .taskID)
+        localWorkspaceID = try? c.decodeIfPresent(UUID.self, forKey: .localWorkspaceID)
+        windowID = try? c.decodeIfPresent(String.self, forKey: .windowID)
+        workspacePath = try? c.decodeIfPresent(String.self, forKey: .workspacePath)
+        projectName = try? c.decodeIfPresent(String.self, forKey: .projectName)
+        acpSessionID = try? c.decodeIfPresent(String.self, forKey: .acpSessionID)
         toolCallID = (try? c.decode(String.self, forKey: .toolCallID)) ?? ""
         rpcRequestID = (try? c.decode(String.self, forKey: .rpcRequestID)) ?? ""
         toolName = try c.decode(String.self, forKey: .toolName)
@@ -136,6 +161,11 @@ struct PermissionRequestItem: Identifiable, Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(taskID, forKey: .taskID)
+        try c.encodeIfPresent(localWorkspaceID, forKey: .localWorkspaceID)
+        try c.encodeIfPresent(windowID, forKey: .windowID)
+        try c.encodeIfPresent(workspacePath, forKey: .workspacePath)
+        try c.encodeIfPresent(projectName, forKey: .projectName)
+        try c.encodeIfPresent(acpSessionID, forKey: .acpSessionID)
         try c.encode(toolCallID, forKey: .toolCallID)
         try c.encode(rpcRequestID, forKey: .rpcRequestID)
         try c.encode(toolName, forKey: .toolName)
@@ -173,6 +203,9 @@ enum PromptQueueStatus: String, Codable, Hashable, Sendable {
 struct PromptQueueItem: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
     let taskID: UUID
+    let localWorkspaceID: UUID?
+    let windowID: String?
+    let acpSessionID: String?
     var promptText: String
     var status: PromptQueueStatus
     let position: Int
@@ -184,10 +217,41 @@ struct PromptQueueItem: Identifiable, Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, status, position
         case taskID = "task_id"
+        case localWorkspaceID = "local_workspace_id"
+        case windowID = "window_id"
+        case acpSessionID = "acp_session_id"
         case promptText = "prompt_text"
         case errorMessage = "error_message"
         case createdAt = "created_at"
         case startedAt = "started_at"
         case completedAt = "completed_at"
+    }
+
+    init(
+        id: UUID,
+        taskID: UUID,
+        localWorkspaceID: UUID? = nil,
+        windowID: String? = nil,
+        acpSessionID: String? = nil,
+        promptText: String,
+        status: PromptQueueStatus,
+        position: Int,
+        errorMessage: String?,
+        createdAt: Date,
+        startedAt: Date?,
+        completedAt: Date?
+    ) {
+        self.id = id
+        self.taskID = taskID
+        self.localWorkspaceID = localWorkspaceID
+        self.windowID = windowID
+        self.acpSessionID = acpSessionID
+        self.promptText = promptText
+        self.status = status
+        self.position = position
+        self.errorMessage = errorMessage
+        self.createdAt = createdAt
+        self.startedAt = startedAt
+        self.completedAt = completedAt
     }
 }

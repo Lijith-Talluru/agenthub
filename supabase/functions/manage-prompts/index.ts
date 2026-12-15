@@ -4,6 +4,9 @@ import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
 interface ManagePromptPayload {
   action: "enqueue" | "update" | "cancel" | "pause" | "resume";
   task_id?: string;
+  local_workspace_id?: string;
+  window_id?: string;
+  acp_session_id?: string;
   prompt_id?: string;
   prompt_text?: string;
 }
@@ -107,6 +110,12 @@ Deno.serve(async (req: Request) => {
       .eq("id", body.task_id)
       .single();
     if (tErr || !task) return errorResponse("Task not found or access denied", 404);
+    if (body.window_id && task.window_id && String(body.window_id) !== String(task.window_id)) {
+      return errorResponse("Window mismatch: target session belongs to a different Antigravity window.", 403);
+    }
+    if (body.acp_session_id && task.antigravity_session_id && String(body.acp_session_id) !== String(task.antigravity_session_id)) {
+      return errorResponse("Session mismatch: prompt targeted a different ACP session ID.", 403);
+    }
 
     const { data: lastQueue } = await supabaseUser
       .from("prompt_queue")
@@ -122,6 +131,9 @@ Deno.serve(async (req: Request) => {
       .insert({
         user_id: userId,
         workspace_profile_id: task.workspace_profile_id ?? null,
+        local_workspace_id: body.local_workspace_id ?? task.local_workspace_id ?? null,
+        window_id: body.window_id ?? task.window_id ?? null,
+        acp_session_id: body.acp_session_id ?? task.antigravity_session_id ?? null,
         task_id: task.id,
         prompt_text: text,
         status: "QUEUED",
@@ -167,6 +179,9 @@ Deno.serve(async (req: Request) => {
 
       dispatched = await notifyPersistentWorker(supabaseAdmin, task.worker_id, "/dispatch", {
         task_id: task.id,
+        local_workspace_id: task.local_workspace_id ?? null,
+        window_id: task.window_id ?? null,
+        acp_session_id: task.antigravity_session_id ?? null,
         action: "revise",
         pr_title: task.title,
         pr_body: "",
@@ -174,6 +189,8 @@ Deno.serve(async (req: Request) => {
     } else {
       await notifyPersistentWorker(supabaseAdmin, task.worker_id, "/task-control", {
         task_id: task.id,
+        window_id: task.window_id ?? null,
+        acp_session_id: task.antigravity_session_id ?? null,
         control: "prompt_enqueued",
         prompt_id: queuedRow.id,
       });

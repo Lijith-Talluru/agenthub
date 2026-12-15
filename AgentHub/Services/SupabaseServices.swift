@@ -51,6 +51,7 @@ struct SupabaseTaskRow: Codable, Sendable {
     let repositoryID: UUID?
     let localWorkspaceID: UUID?
     let localWorkspacePath: String?
+    let windowID: String?
     let acpCwd: String?
     let repositoryName: String
     let title: String
@@ -88,6 +89,7 @@ struct SupabaseTaskRow: Codable, Sendable {
         case repositoryID = "repository_id"
         case localWorkspaceID = "local_workspace_id"
         case localWorkspacePath = "local_workspace_path"
+        case windowID = "window_id"
         case acpCwd = "acp_cwd"
         case repositoryName = "repository_name"
         case baseBranch = "base_branch"
@@ -166,6 +168,7 @@ struct SupabaseTaskRow: Codable, Sendable {
             lastUsageSnapshot: lastUsageSnapshot,
             localWorkspaceID: localWorkspaceID,
             localWorkspacePath: localWorkspacePath,
+            windowID: windowID,
             acpCwd: acpCwd
         )
     }
@@ -660,6 +663,7 @@ final class SupabaseTaskService: TaskServiceProtocol {
             let repository_id: UUID?
             let local_workspace_id: UUID?
             let local_workspace_path: String?
+            let window_id: String?
             let repository_name: String
             let title: String
             let base_branch: String
@@ -695,6 +699,7 @@ final class SupabaseTaskService: TaskServiceProtocol {
                 repository_id: submission.repository?.id,
                 local_workspace_id: submission.localWorkspace?.id,
                 local_workspace_path: submission.localWorkspace?.workspacePath,
+                window_id: submission.localWorkspace?.shortWindowID,
                 repository_name: submission.targetDisplayName,
                 title: title,
                 base_branch: submission.baseBranch,

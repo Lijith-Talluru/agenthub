@@ -5,6 +5,9 @@ interface PermissionPayload {
   action: "decide" | "list";
   permission_request_id?: string;
   task_id?: string;
+  local_workspace_id?: string;
+  window_id?: string;
+  acp_session_id?: string;
   decision?: "ACCEPTED" | "REJECTED";
   decision_option_id?: string;
   note?: string;
@@ -78,6 +81,15 @@ Deno.serve(async (req: Request) => {
   }
   if (permRow.status !== "PENDING") {
     return errorResponse(`Duplicate decision rejected: request is already ${permRow.status}.`, 409);
+  }
+  if (body.task_id && String(body.task_id) !== String(permRow.task_id)) {
+    return errorResponse("Permission routing mismatch: task_id does not match requesting session.", 403);
+  }
+  if (body.window_id && permRow.window_id && String(body.window_id) !== String(permRow.window_id)) {
+    return errorResponse("Permission routing mismatch: window_id does not match requesting window.", 403);
+  }
+  if (body.acp_session_id && permRow.acp_session_id && String(body.acp_session_id) !== String(permRow.acp_session_id)) {
+    return errorResponse("Permission routing mismatch: acp_session_id does not match requesting session.", 403);
   }
 
   const options = Array.isArray(permRow.options) ? (permRow.options as Array<Record<string, unknown>>) : [];
@@ -167,6 +179,9 @@ Deno.serve(async (req: Request) => {
       const payloadStr = JSON.stringify({
         permission_request_id: permRow.id,
         task_id: permRow.task_id,
+        local_workspace_id: permRow.local_workspace_id ?? null,
+        window_id: permRow.window_id ?? null,
+        acp_session_id: permRow.acp_session_id ?? null,
         tool_call_id: permRow.tool_call_id,
         rpc_request_id: permRow.rpc_request_id,
         decision: body.decision,

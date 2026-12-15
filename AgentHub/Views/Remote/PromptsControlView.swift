@@ -4,21 +4,38 @@ struct PromptsControlView: View {
     @Bindable var environment: AppEnvironment
 
     @State private var selectedTaskID: UUID?
+    @State private var selectedWindowFilterID: UUID?
     @State private var newPromptText: String = ""
     @State private var speechService = SpeechPromptService()
     @State private var editingPrompt: PromptQueueItem?
     @State private var editDraftText: String = ""
     @State private var errorMessage: String?
 
+    private var scopedTasks: [AgentTask] {
+        guard let wsID = selectedWindowFilterID,
+              let ws = environment.workspaceStore.cloudWorkspaces.first(where: { $0.id == wsID }) else {
+            return environment.taskService.tasks
+        }
+        return environment.taskService.tasks.filter { task in
+            if task.localWorkspaceID == ws.id { return true }
+            if let tw = task.windowID, !tw.isEmpty, tw == ws.shortWindowID { return true }
+            if let tp = task.localWorkspacePath ?? task.acpCwd,
+               tp.caseInsensitiveCompare(ws.workspacePath) == .orderedSame {
+                return true
+            }
+            return false
+        }
+    }
+
     private var selectedTask: AgentTask? {
-        if let selectedTaskID, let match = environment.taskService.tasks.first(where: { $0.id == selectedTaskID }) {
+        if let selectedTaskID, let match = scopedTasks.first(where: { $0.id == selectedTaskID }) {
             return match
         }
         if let navID = environment.selectedTaskIDForNavigation,
-           let match = environment.taskService.tasks.first(where: { $0.id == navID }) {
+           let match = scopedTasks.first(where: { $0.id == navID }) {
             return match
         }
-        return environment.taskService.tasks.first
+        return scopedTasks.first
     }
 
     var body: some View {
@@ -99,18 +116,47 @@ struct PromptsControlView: View {
     private var sessionSelectorCard: some View {
         SectionCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Target Antigravity Session")
+                Text("Target Window & Antigravity Session")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(AppTheme.textPrimary)
 
-                if environment.taskService.tasks.isEmpty {
-                    Text("No sessions yet. Start a New Task from the Home tab.")
+                if !environment.workspaceStore.cloudWorkspaces.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            Button("All Windows") {
+                                selectedWindowFilterID = nil
+                                selectedTaskID = nil
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(selectedWindowFilterID == nil ? AppTheme.inkButton : AppTheme.subtleSurface, in: Capsule())
+                            .foregroundStyle(selectedWindowFilterID == nil ? .white : AppTheme.textPrimary)
+
+                            ForEach(environment.workspaceStore.cloudWorkspaces) { ws in
+                                Button("\(ws.displayName) (\(ws.shortWindowID))") {
+                                    selectedWindowFilterID = ws.id
+                                    environment.selectedWorkspaceID = ws.id
+                                    selectedTaskID = nil
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(selectedWindowFilterID == ws.id ? AppTheme.inkButton : AppTheme.subtleSurface, in: Capsule())
+                                .foregroundStyle(selectedWindowFilterID == ws.id ? .white : AppTheme.textPrimary)
+                            }
+                        }
+                    }
+                }
+
+                if scopedTasks.isEmpty {
+                    Text("No sessions in this window yet. Start a New Task from Home or Live Projects.")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 } else {
                     Menu {
-                        ForEach(environment.taskService.tasks) { task in
-                            Button("#\(task.displayNumber) · \(task.repositoryName) — \(task.title)") {
+                        ForEach(scopedTasks) { task in
+                            Button("#\(task.displayNumber) · \(task.repositoryName)\(task.antigravitySessionID.map { " (\($0.prefix(8)))" } ?? "") — \(task.title)") {
                                 selectedTaskID = task.id
                                 Task { _ = try? await environment.taskService.fetchTask(id: task.id) }
                             }
@@ -296,6 +342,9 @@ struct PromptsControlView: View {
     }
 
     private func refreshPrompts() async {
+        if selectedWindowFilterID == nil {
+            selectedWindowFilterID = environment.selectedWorkspaceID
+        }
         await environment.remoteControlStore.refresh(profileID: environment.workspaceStore.activeProfile?.id)
         if let id = selectedTask?.id {
             _ = try? await environment.taskService.fetchTask(id: id)
@@ -307,7 +356,13 @@ struct PromptsControlView: View {
         speechService.stopRecording()
         errorMessage = nil
         do {
-            try await environment.remoteControlStore.enqueuePrompt(taskID: task.id, text: newPromptText)
+            try await environment.remoteControlStore.enqueuePrompt(
+                taskID: task.id,
+                text: newPromptText,
+                localWorkspaceID: task.localWorkspaceID,
+                windowID: task.windowID,
+                acpSessionID: task.antigravitySessionID
+            )
             newPromptText = ""
             await refreshPrompts()
         } catch {

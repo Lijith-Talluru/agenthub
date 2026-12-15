@@ -263,6 +263,7 @@ export class AntigravityACPProvider extends BaseCodingProvider {
       if (onPermissionRequest) {
         const resolved = await onPermissionRequest({
           ...details,
+          acp_session_id: currentSessionId,
           rpc_request_id: rpcReqId,
           options,
         });
