@@ -81,12 +81,6 @@ struct ProfileSelectionView: View {
                     .padding(.top, 16)
                     .padding(.bottom, 32)
                 }
-
-                SakuraWorkspaceFooter(
-                    workspaceName: environment.workspaceStore.activeProfile?.name,
-                    antigravityIdentity: environment.workspaceStore.activeAntigravityAccount?.label,
-                    githubLogin: environment.workspaceStore.activeGitHubConnection?.githubAccountLogin
-                )
             }
         }
         .sheet(isPresented: $isShowingCreateSheet) {
