@@ -831,7 +831,7 @@ struct HomeRemoteView: View {
                     id: "file-\(ws.id.uuidString)-\(evt.id)",
                     title: "Workspace updated",
                     subtitle: "\(ws.displayName) · \(evt.filePath)",
-                    timestamp: evt.at ?? ws.lastActiveAt,
+                    timestamp: evt.parsedDate ?? ws.lastActiveAt,
                     symbol: "doc.text.fill",
                     tint: AppTheme.fujiBlue,
                     taskID: nil

@@ -131,7 +131,7 @@ struct ActivityLogsHubView: View {
             let tint: Color = switch req.status {
             case .pending: AppTheme.mutedGold
             case .accepted: AppTheme.success
-            case .rejected: AppTheme.vermilionRed
+            case .rejected, .expired, .cancelled: AppTheme.vermilionRed
             }
             events.append(TimelineEventItem(
                 id: "perm-\(req.id.uuidString)",
@@ -151,7 +151,7 @@ struct ActivityLogsHubView: View {
                     id: "ws-\(ws.id.uuidString)-\(evt.id)",
                     title: "\(ws.displayName) · \(evt.action.uppercased())",
                     subtitle: evt.filePath,
-                    timestamp: evt.at ?? ws.lastActiveAt,
+                    timestamp: evt.parsedDate ?? ws.lastActiveAt,
                     tint: evt.source == "acp" ? AppTheme.sakuraPink : AppTheme.fujiBlue,
                     symbol: evt.source == "acp" ? "sparkles" : "doc.text",
                     kindLabel: evt.source.uppercased(),

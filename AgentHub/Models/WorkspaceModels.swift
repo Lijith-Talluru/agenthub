@@ -299,6 +299,15 @@ struct WorkspaceFileEvent: Identifiable, Hashable, Codable, Sendable {
         case action, source, at
         case filePath = "file_path"
     }
+
+    var parsedDate: Date? {
+        let withFractional = ISO8601DateFormatter()
+        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = withFractional.date(from: at) {
+            return date
+        }
+        return ISO8601DateFormatter().date(from: at)
+    }
 }
 
 struct CloudWorkspaceRecord: Identifiable, Hashable, Codable, Sendable {
