@@ -330,23 +330,56 @@ export async function inspectAntigravityIdeState({
         activeWindowName = path.basename(lastFolder);
       }
 
-      if (ideRunning && Array.isArray(wsState?.openedWindows)) {
-        for (const win of wsState.openedWindows) {
-          const folderPath = decodeFolderUriToPath(win?.folder);
-          if (!folderPath || !fs.existsSync(folderPath)) continue;
+      if (ideRunning) {
+        const candidateByPath = new Map(); // lowerPath -> { folderPath, backupPath }
+        const pushCandidate = (folderUri, backupPath = "") => {
+          const folderPath = decodeFolderUriToPath(folderUri);
+          if (!folderPath || !fs.existsSync(folderPath)) return;
+          const key = folderPath.toLowerCase();
+          const prev = candidateByPath.get(key);
+          if (!prev || (!prev.backupPath && backupPath)) {
+            candidateByPath.set(key, {
+              folderPath,
+              backupPath: typeof backupPath === "string" ? backupPath : "",
+            });
+          }
+        };
+
+        if (Array.isArray(wsState?.openedWindows)) {
+          for (const win of wsState.openedWindows) {
+            pushCandidate(win?.folder, win?.backupPath);
+          }
+        }
+        if (wsState?.lastActiveWindow?.folder) {
+          pushCandidate(wsState.lastActiveWindow.folder, wsState.lastActiveWindow.backupPath);
+        }
+        if (Array.isArray(raw?.backupWorkspaces?.folders)) {
+          for (const entry of raw.backupWorkspaces.folders) {
+            pushCandidate(entry?.folderUri, entry?.backupFolder || "");
+          }
+        }
+        for (const wsUri of Object.keys(raw?.profileAssociations?.workspaces || {})) {
+          pushCandidate(wsUri, "");
+        }
+        if (Array.isArray(raw?.history?.recentlyOpenedPathsList?.entries)) {
+          for (const entry of raw.history.recentlyOpenedPathsList.entries) {
+            pushCandidate(entry?.folderUri, "");
+          }
+        }
+
+        for (const { folderPath, backupPath } of candidateByPath.values()) {
           const folderName = path.basename(folderPath).toLowerCase();
           const titleHit = parsedTitles.find(
             (t) =>
               (t.projectName && t.projectName.toLowerCase() === folderName) ||
               (t.rawTitle && t.rawTitle.toLowerCase().includes(folderName)),
           );
-          // When EnumWindows sees live OS windows, require a matching live window title if titles were enumerated;
-          // this prevents stale/crashed storage.json entries from masquerading as open after a crash.
+          // Require a matching live OS window title when titles were enumerated;
+          // this prevents closed/historical/crashed entries from masquerading as open.
           if (parsedTitles.length > 0 && !titleHit) {
             continue;
           }
           const focused = Boolean(lastFolder && lastFolder.toLowerCase() === folderPath.toLowerCase());
-          const backupPath = typeof win?.backupPath === "string" ? win.backupPath : "";
           const windowId = computeStableWindowId({ workerName, workspacePath: folderPath, backupPath });
           openFolders.set(folderPath.toLowerCase(), {
             path: folderPath,

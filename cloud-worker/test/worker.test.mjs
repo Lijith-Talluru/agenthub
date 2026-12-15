@@ -1941,6 +1941,38 @@ test("multi-window discovery, close/reopen lifecycle, and isolated concurrent AC
     const recWithConv = withConv.find((x) => x.name === "proj-a");
     assert.ok(recWithConv.active_session_ids.some((s) => s.includes("Live Multi-Window Session")));
     assert.ok(recWithConv.recent_file_events.some((e) => e.file_path.includes("Running tool: replace_file_content")));
+
+    // 7. Live Antigravity IDE where openedWindows is [] until exit, while EnumWindows + backupWorkspaces/lastActiveWindow hold live windows
+    const storageRuntimePath = path.join(tmpRoot, "storage-runtime.json");
+    await fs.writeFile(
+      storageRuntimePath,
+      JSON.stringify({
+        windowsState: {
+          lastActiveWindow: { folder: uriA, backupPath: "C:\\Backups\\edb6a9684cb2765bbf05c372d1d359bc" },
+          openedWindows: [],
+        },
+        backupWorkspaces: {
+          folders: [{ folderUri: uriA }, { folderUri: uriB }],
+        },
+        profileAssociations: {
+          workspaces: { [uriA]: "default", [uriB]: "default" },
+        },
+      }),
+      "utf8",
+    );
+    const runtimeIde = await inspectAntigravityIdeState({
+      storagePaths: [storageRuntimePath],
+      workerName: "win-test",
+      windowTitlesOverride: [
+        { hwnd: "66542", pid: 21492, title: "proj-a - Antigravity IDE - Golden Retriever Sakura Code Icon.png" },
+      ],
+    });
+    assert.equal(runtimeIde.openFolders.size, 1);
+    const liveRuntimeEntry = Array.from(runtimeIde.openFolders.values())[0];
+    assert.equal(liveRuntimeEntry.path, path.resolve(dirA));
+    assert.equal(liveRuntimeEntry.pid, 21492);
+    assert.equal(liveRuntimeEntry.activeTab, "Golden Retriever Sakura Code Icon.png");
+    assert.equal(liveRuntimeEntry.focused, true);
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }
