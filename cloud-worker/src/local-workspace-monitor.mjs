@@ -192,8 +192,7 @@ export function discoverLiveAntigravitySessions({
   antigravityCliHome = path.join(os.homedir(), ".gemini", "antigravity-cli"),
   checkPid = true,
 } = {}) {
-  const presenceIds = readAntigravityPresenceLocks(antigravityHome, { checkPid });
-  const sessionsByWorkspace = new Map(); // lowerPath -> [{ conversation_id, title, status, adapter_type, step_count, snippet }]
+  const sessionsByWorkspace = new Map(); // lowerPath -> [{ conversation_id, title, status, adapter_type, step_count, snippet, has_live_pid, updated_at }]
   const seenCids = new Set();
 
   for (const [homeDir, adapterType] of [
@@ -202,15 +201,17 @@ export function discoverLiveAntigravitySessions({
   ]) {
     const dbPath = path.join(homeDir, "conversation_summaries.db");
     if (!fs.existsSync(dbPath)) continue;
+    const presenceIds = readAntigravityPresenceLocks(homeDir, { checkPid });
     let db = null;
     try {
       db = new DatabaseSync(dbPath, { readOnly: true });
       const cols = new Set(db.prepare("PRAGMA table_info(conversation_summaries)").all().map((r) => String(r.name)));
       const idleExpr = cols.has("not_fully_idle") ? "COALESCE(not_fully_idle, 0)" : "0";
       const stepExpr = cols.has("step_count") ? "COALESCE(step_count, 0)" : "0";
+      const modifiedExpr = cols.has("last_modified_time") ? "COALESCE(last_modified_time, '')" : "''";
       const rows = db
         .prepare(
-          `SELECT conversation_id, COALESCE(title, '') AS title, COALESCE(workspace_uris, '') AS workspace_uris, COALESCE(status, '') AS status, ${idleExpr} AS not_idle, ${stepExpr} AS steps FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 50`,
+          `SELECT conversation_id, COALESCE(title, '') AS title, COALESCE(workspace_uris, '') AS workspace_uris, COALESCE(status, '') AS status, ${idleExpr} AS not_idle, ${stepExpr} AS steps, ${modifiedExpr} AS modified_at FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 50`,
         )
         .all();
 
@@ -218,8 +219,11 @@ export function discoverLiveAntigravitySessions({
         const cid = String(r.conversation_id || "").trim();
         if (!cid || seenCids.has(cid)) continue;
         const statusVal = String(r.status ?? "");
+        const hasLivePid = presenceIds.has(cid);
         const isRunning = statusVal === "CASCADE_RUN_STATUS_RUNNING" || Number(r.not_idle || 0) === 1;
-        if (!isRunning && !presenceIds.has(cid)) continue;
+        // CLI sessions must have an active presence PID lock; IDE sessions will also be gated on open OS window.
+        if (adapterType === "cli" && !hasLivePid) continue;
+        if (adapterType === "ide" && !isRunning && !hasLivePid) continue;
 
         let uris = [];
         try {
@@ -242,6 +246,8 @@ export function discoverLiveAntigravitySessions({
             status: isRunning ? "running" : "active",
             adapter_type: adapterType,
             step_count: Number(r.steps || 0),
+            has_live_pid: hasLivePid,
+            updated_at: String(r.modified_at || "") || null,
             snippet,
           });
           sessionsByWorkspace.set(key, list);
@@ -583,7 +589,13 @@ export async function discoverLocalWorkspaces(
     seenPaths.add(key);
     const ideEntry = openMap.get(key);
     const acpSessionIds = activeSessionsByWorkspace.get(key) || [];
-    const ideConvSessions = liveConvMap.get(key) || [];
+    const rawConvSessions = liveConvMap.get(key) || [];
+    // Never treat leftover IDE SQLite conversation rows as live when the Antigravity IDE window for this workspace is closed.
+    const ideConvSessions = rawConvSessions.filter((s) => {
+      if (s.adapter_type === "cli") return Boolean(s.has_live_pid);
+      if (ideState) return Boolean(ideEntry);
+      return true;
+    });
     const combinedSessionIds = Array.from(
       new Set([
         ...acpSessionIds,
@@ -600,7 +612,7 @@ export async function discoverLocalWorkspaces(
         : convLive
           ? "antigravity_live_session"
           : null;
-    const editorFile = ideEntry?.activeTab || signalEditorFile;
+    const editorFile = ideEntry ? (ideEntry.activeTab || signalEditorFile) : null;
 
     const convEvents = ideConvSessions
       .filter((s) => s.snippet)
@@ -608,7 +620,7 @@ export async function discoverLocalWorkspaces(
         file_path: `${s.title}: ${s.snippet}`,
         action: s.status || "active",
         source: `antigravity_${s.adapter_type || "ide"}`,
-        at: new Date().toISOString(),
+        at: s.updated_at || new Date().toISOString(),
       }));
     const mergedRecentEvents = [...(recentEventsByWorkspace.get(key) || []), ...convEvents].slice(0, 25);
 

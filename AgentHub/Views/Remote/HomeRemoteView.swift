@@ -314,24 +314,31 @@ struct HomeRemoteView: View {
         let ageSeconds = worker.map { max(0, Int(Date().timeIntervalSince($0.lastHeartbeatAt))) } ?? 0
         let workerOnline = worker.map { ($0.status == "online" || $0.status == "busy") && ageSeconds < 120 } ?? false
         let agConnected = activeAntigravity?.authStatus == .connected
+        let ideOpen = (worker?.capabilities?.ideRunning ?? false) || !liveWorkspaces.isEmpty
+        let hasActiveRemoteTask = tasks.contains { $0.status.isActiveExecution }
 
         let dotColor: Color = {
-            if workerOnline && agConnected { return Color(red: 0.22, green: 0.84, blue: 0.48) }
-            if workerOnline || agConnected { return AppTheme.mutedGold }
-            return AppTheme.vermilionRed
+            if !workerOnline { return AppTheme.vermilionRed }
+            if ideOpen || hasActiveRemoteTask { return Color(red: 0.22, green: 0.84, blue: 0.48) }
+            if agConnected { return AppTheme.fujiBlue }
+            return AppTheme.mutedGold
         }()
 
         let statusText: String = {
-            if workerOnline && agConnected {
-                return "Your Antigravity is ready ✨"
+            if !workerOnline {
+                return worker != nil ? "Windows host offline" : "Waiting for Windows host connection"
             }
-            if workerOnline, let worker {
+            if !agConnected, let worker {
                 return "Host \(worker.name) online · Link Antigravity"
             }
-            if worker != nil {
-                return "Windows host offline — tap to check"
+            if hasActiveRemoteTask {
+                return "Antigravity running remote task ✨"
             }
-            return "Waiting for Windows host connection"
+            if ideOpen {
+                let n = max(liveWorkspaces.count, 1)
+                return n == 1 ? "Antigravity is active · 1 open window" : "Antigravity is active · \(n) open windows"
+            }
+            return "Antigravity app closed · Host standby"
         }()
 
         return VStack(alignment: .leading, spacing: 2) {

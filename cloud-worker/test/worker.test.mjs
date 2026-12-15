@@ -1942,6 +1942,24 @@ test("multi-window discovery, close/reopen lifecycle, and isolated concurrent AC
     assert.ok(recWithConv.active_session_ids.some((s) => s.includes("Live Multi-Window Session")));
     assert.ok(recWithConv.recent_file_events.some((e) => e.file_path.includes("Running tool: replace_file_content")));
 
+    // 6b. When Antigravity IDE is closed (ideRunning: false), stale SQLite conversation rows must NOT keep workspace is_live_open = true
+    const closedIdeState = await inspectAntigravityIdeState({
+      storagePaths: [storagePath],
+      workerName: "win-test",
+      windowTitlesOverride: [],
+    });
+    assert.equal(closedIdeState.ideRunning, false);
+    const withClosedIde = await discoverLocalWorkspaces([tmpRoot], {
+      dataDir: tmpRoot,
+      ideState: closedIdeState,
+      liveConversationSessions: liveSessions,
+      workerName: "win-test",
+    });
+    const recClosed = withClosedIde.find((x) => x.name === "proj-a");
+    assert.equal(recClosed.is_live_open, false);
+    assert.equal(recClosed.status, "READY");
+    assert.equal(recClosed.active_session_ids.length, 0);
+
     // 7. Live Antigravity IDE where openedWindows is [] until exit, while EnumWindows + backupWorkspaces/lastActiveWindow hold live windows
     const storageRuntimePath = path.join(tmpRoot, "storage-runtime.json");
     await fs.writeFile(
