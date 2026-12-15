@@ -291,7 +291,7 @@ struct CreateNewProjectView: View {
 
             Text("Project Created in Cloud")
                 .font(.title2.weight(.bold))
-                .foregroundStyle(AppTheme.inkBlack)
+                .foregroundStyle(AppTheme.textPrimary)
 
             Text("\(result.repository.fullName) was created on GitHub, initialized in a cloud workspace, and dispatched to Antigravity (\(result.dispatched ? "Dispatched" : "Queued")).")
                 .font(.subheadline)

@@ -31,12 +31,12 @@ struct AgentHubApp: App {
     @UIApplicationDelegateAdaptor(SparkFlowAppDelegate.self) private var appDelegate
     #endif
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("sparkflow.appearance.mode") private var appearanceModeRaw: String = SparkAppearanceMode.washiLight.rawValue
+    @AppStorage("sparkflow.appearance.mode.v2") private var appearanceModeRaw: String = SparkAppearanceMode.indigoDark.rawValue
     @State private var environment = AppEnvironment()
     @State private var isShowingSplash = true
 
     private var appearanceMode: SparkAppearanceMode {
-        SparkAppearanceMode(rawValue: appearanceModeRaw) ?? .washiLight
+        SparkAppearanceMode(rawValue: appearanceModeRaw) ?? .indigoDark
     }
 
     var body: some Scene {

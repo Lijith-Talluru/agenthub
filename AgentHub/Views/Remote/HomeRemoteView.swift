@@ -42,6 +42,17 @@ struct HomeRemoteView: View {
             }
     }
 
+    private var showcasedWorkspaces: [CloudWorkspaceRecord] {
+        if !liveWorkspaces.isEmpty {
+            let live = Array(liveWorkspaces.prefix(2))
+            if live.count < 2, let savedNext = workspaces.first(where: { ws in !live.contains(where: { $0.id == ws.id }) }) {
+                return live + [savedNext]
+            }
+            return live
+        }
+        return Array(workspaces.prefix(2))
+    }
+
     private var primaryWorker: CloudWorkerRecord? {
         environment.workspaceStore.primaryWorker
     }
@@ -80,11 +91,14 @@ struct HomeRemoteView: View {
     }
 
     var body: some View {
-        SakuraScreenScaffold(topHeight: 335, topOpacity: 0.94, bottomHeight: 140) {
+        SakuraScreenScaffold(topHeight: 420, topOpacity: 0.98, bottomHeight: 140) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: 14) {
                     homeHeader
                     greetingAndStatusBlock
+
+                    SakuraHeroHorizonWave()
+                        .padding(.top, 2)
 
                     if let feedbackMessage {
                         statusBanner(feedbackMessage, isError: false)
@@ -93,7 +107,7 @@ struct HomeRemoteView: View {
                         statusBanner(errorMessage, isError: true)
                     }
 
-                    liveProjectsCard
+                    liveProjectsSection
                     controlRoomFeatureCard
                     quickActionsStrip
 
@@ -103,8 +117,8 @@ struct HomeRemoteView: View {
 
                     recentActivityCard
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
                 .padding(.bottom, 26)
             }
             .refreshable {
@@ -180,21 +194,23 @@ struct HomeRemoteView: View {
         }
     }
 
-    // MARK: - 1. 1:1 Header (Enso + SparkFlow + Japanese Subtitle + Bell)
+    // MARK: - 1. Cinematic Header (Enso + SparkFlow + スパークフロー + Bell)
 
     private var homeHeader: some View {
         HStack(alignment: .center, spacing: 12) {
-            SakuraEnsoEmblem(size: 52)
+            SakuraEnsoEmblem(size: 54)
                 .accessibilityLabel("SparkFlow Sakura emblem")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("SparkFlow")
-                    .font(AppTheme.editorialFont(size: 27, weight: .bold))
+                    .font(AppTheme.editorialFont(size: 29, weight: .bold))
                     .foregroundStyle(AppTheme.textPrimary)
+                    .shadow(color: colorScheme == .dark ? Color.black.opacity(0.45) : .clear, radius: 4, x: 0, y: 1)
                     .lineLimit(1)
 
-                Text("つながる、もっと。")
-                    .font(.system(size: 13, weight: .medium))
+                Text("スパークフロー")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .tracking(1.6)
                     .foregroundStyle(AppTheme.textPrimary.opacity(0.84))
 
                 Text("Connect • Control • Create")
@@ -215,18 +231,21 @@ struct HomeRemoteView: View {
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(AppTheme.textPrimary)
                             .frame(width: 40, height: 40)
-                            .background(AppTheme.cardBackground, in: Circle())
+                            .background(
+                                colorScheme == .dark ? AppTheme.deepIndigo.opacity(0.86) : AppTheme.cardBackground,
+                                in: Circle()
+                            )
                             .overlay(
                                 Circle()
-                                    .strokeBorder(AppTheme.hairlineBorder, lineWidth: 1)
+                                    .strokeBorder(AppTheme.mutedGold.opacity(0.42), lineWidth: 1)
                             )
-                            .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 2)
+                            .shadow(color: Color.black.opacity(0.25), radius: 8, x: 0, y: 3)
 
                         if environment.notificationStore.unreadCount > 0 || environment.remoteControlStore.pendingPermissionsCount > 0 {
                             Circle()
                                 .fill(AppTheme.vermilionRed)
                                 .frame(width: 9, height: 9)
-                                .overlay(Circle().stroke(AppTheme.softWhite, lineWidth: 1.4))
+                                .overlay(Circle().stroke(AppTheme.softWhite, lineWidth: 1.2))
                                 .offset(x: -1, y: 1)
                         }
                     }
@@ -235,7 +254,7 @@ struct HomeRemoteView: View {
                 .accessibilityLabel("Notifications")
             }
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
     }
 
     private var accountMenuButton: some View {
@@ -288,14 +307,14 @@ struct HomeRemoteView: View {
                 .clipShape(Circle())
                 .overlay(
                     Circle()
-                        .strokeBorder(AppTheme.mutedGold.opacity(0.82), lineWidth: 1.2)
+                        .strokeBorder(AppTheme.mutedGold.opacity(0.75), lineWidth: 1.2)
                 )
-                .shadow(color: Color.black.opacity(0.06), radius: 5, x: 0, y: 2)
+                .shadow(color: Color.black.opacity(0.22), radius: 6, x: 0, y: 2)
         }
         .accessibilityLabel("Workspace and Spark mascot menu")
     }
 
-    // MARK: - 2. Greeting & Concise Antigravity Readiness
+    // MARK: - 2. Hero Greeting & Antigravity Status
 
     private var greetingAndStatusBlock: some View {
         TimelineView(.periodic(from: .now, by: 10)) { context in
@@ -305,109 +324,106 @@ struct HomeRemoteView: View {
             let agConnected = activeAntigravity?.authStatus == .connected
 
             let dotColor: Color = {
-                if workerOnline && agConnected { return AppTheme.success }
+                if workerOnline && agConnected { return Color(red: 0.22, green: 0.84, blue: 0.48) }
                 if workerOnline || agConnected { return AppTheme.mutedGold }
                 return AppTheme.vermilionRed
             }()
 
             let statusText: String = {
-                if workerOnline && agConnected, let worker {
-                    return "Your Antigravity is ready · \(worker.name)"
+                if workerOnline && agConnected {
+                    return "Your Antigravity is ready ✨"
                 }
                 if workerOnline, let worker {
                     return "Host \(worker.name) online · Link Antigravity"
                 }
                 if worker != nil {
-                    return "Windows host offline — tap to check status"
+                    return "Windows host offline — tap to check"
                 }
                 return "Waiting for Windows host connection"
             }()
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(timeOfDayGreeting)
-                    .font(AppTheme.editorialFont(size: 19, weight: .semibold))
-                    .foregroundStyle(AppTheme.mutedGold)
+                    .font(AppTheme.editorialFont(size: 19, weight: .medium))
+                    .foregroundStyle(AppTheme.champagneGold)
+                    .shadow(color: colorScheme == .dark ? Color.black.opacity(0.45) : .clear, radius: 4, x: 0, y: 1)
 
                 HStack(spacing: 8) {
                     Text(developerDisplayName)
-                        .font(AppTheme.editorialFont(size: 32, weight: .bold))
+                        .font(AppTheme.editorialFont(size: 35, weight: .bold))
                         .foregroundStyle(AppTheme.textPrimary)
+                        .shadow(color: colorScheme == .dark ? Color.black.opacity(0.50) : .clear, radius: 6, x: 0, y: 2)
                         .lineLimit(1)
-                    SakuraBlossomMark(size: 24)
+                    SakuraBlossomMark(size: 26)
+                        .shadow(color: AppTheme.sakuraPink.opacity(0.45), radius: 6, x: 0, y: 0)
                 }
 
                 Button {
                     isShowingHostDetails = true
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         Circle()
                             .fill(dotColor)
-                            .frame(width: 7.5, height: 7.5)
+                            .frame(width: 8, height: 8)
+                            .shadow(color: dotColor.opacity(0.6), radius: 4, x: 0, y: 0)
                         Text(statusText)
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(AppTheme.textSecondary)
-                        Text("✨")
-                            .font(.caption)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(AppTheme.textMuted)
+                            .foregroundStyle(AppTheme.textPrimary.opacity(0.92))
                     }
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 2)
+                .padding(.top, 3)
             }
-            .padding(.top, 6)
+            .padding(.top, 10)
         }
     }
 
-    // MARK: - 3. Live Projects Section (1:1 Two-Card Showcase over Real Workspaces)
+    // MARK: - 3. Live Projects Section (1:1 Stacked Scenic Dark Glass Cards)
 
-    private var liveProjectsCard: some View {
-        let activeList = liveWorkspaces
-        let displayList = activeList.isEmpty ? Array(workspaces.prefix(2)) : activeList
-        let activeCount = activeList.count
-        let headerDotColor: Color = activeCount > 0 ? AppTheme.success : AppTheme.mutedGold
+    private var liveProjectsSection: some View {
+        let displayCards = showcasedWorkspaces
 
-        return SectionCard(padding: 15, goldBorder: activeCount > 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(headerDotColor)
-                            .frame(width: 9, height: 9)
-                        Text(activeCount == 1 ? "1 Active Project" : "\(activeCount) Active Projects")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(AppTheme.textPrimary)
-                    }
-                    Spacer()
-                    Button {
-                        environment.selectedTab = .projects
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text("View All")
-                            Image(systemName: "arrow.right")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .font(.subheadline.weight(.semibold))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center) {
+                HStack(spacing: 7) {
+                    SakuraBlossomMark(size: 16)
+                    Text("Live Projects")
+                        .font(AppTheme.editorialFont(size: 18.5, weight: .bold))
                         .foregroundStyle(AppTheme.textPrimary)
-                    }
-                    .buttonStyle(.plain)
                 }
+                Spacer()
+                Button {
+                    environment.selectedTab = .projects
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("View All")
+                        Image(systemName: "arrow.right")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.champagneGold)
+                }
+                .buttonStyle(.plain)
+            }
 
-                if displayList.isEmpty {
+            if displayCards.isEmpty {
+                SectionCard(padding: 15, goldBorder: false) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("No Antigravity workspaces discovered yet.")
-                            .font(.subheadline.weight(.medium))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("Open a folder in Antigravity IDE on Windows or create a new project to control sessions remotely.")
+                            .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                         HStack(spacing: 10) {
                             Button("Create Project") {
                                 isShowingCreateProject = true
                             }
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(AppTheme.softWhite)
+                            .foregroundStyle(AppTheme.deepIndigo)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(AppTheme.deepIndigo, in: Capsule())
+                            .background(AppTheme.champagneGold, in: Capsule())
 
                             Button("Connect GitHub") {
                                 isShowingConnections = true
@@ -419,23 +435,18 @@ struct HomeRemoteView: View {
                             .background(AppTheme.subtleSurface, in: Capsule())
                         }
                     }
-                    .padding(.vertical, 4)
-                } else if displayList.count == 1, let single = displayList.first {
-                    projectTileCard(single, compactWidth: false)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(displayList.prefix(6)) { ws in
-                                projectTileCard(ws, compactWidth: true)
-                            }
-                        }
+                }
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(Array(displayCards.enumerated()), id: \.element.id) { index, ws in
+                        liveProjectScenicCard(ws, useGitHubMark: index > 0 && !ws.isEffectivelyLiveOpen)
                     }
                 }
             }
         }
     }
 
-    private func projectTileCard(_ ws: CloudWorkspaceRecord, compactWidth: Bool) -> some View {
+    private func liveProjectScenicCard(_ ws: CloudWorkspaceRecord, useGitHubMark: Bool) -> some View {
         let pendingCount = environment.remoteControlStore.pendingPermissions(for: ws, tasks: tasks).count
         let latestTask = tasks.first {
             $0.localWorkspaceID == ws.id
@@ -445,116 +456,187 @@ struct HomeRemoteView: View {
         let hasApproval = pendingCount > 0 || latestTask?.status == .waitingPermission || latestTask?.status == .reviewRequired
         let isLive = ws.isEffectivelyLiveOpen
 
-        let badgeTitle: String = {
+        let pillTitle: String = {
             if hasApproval { return "Awaiting Approval" }
             if isLive { return "Running" }
             return "Disconnected"
         }()
 
-        let badgeFG: Color = {
+        let pillIcon: String = {
+            if hasApproval { return "dollarsign.circle.fill" }
+            if isLive { return "play.fill" }
+            return "pause.circle.fill"
+        }()
+
+        let pillColor: Color = {
             if hasApproval { return AppTheme.mutedGold }
-            if isLive { return AppTheme.success }
-            return AppTheme.textSecondary
+            if isLive { return AppTheme.sakuraSuccess }
+            return AppTheme.textMuted
         }()
 
-        let badgeBG: Color = {
-            if hasApproval { return AppTheme.warningSoft }
-            if isLive { return AppTheme.successSoft }
-            return AppTheme.subtleSurface
-        }()
-
-        let subtitleLine: String = {
-            if let tab = ws.activeEditorFile, !tab.isEmpty {
-                return "Tab: \(tab)"
+        let sessionSubtitle: String = {
+            if let tab = ws.sessionIdentifiers.first {
+                return "Workspace · \(tab)"
             }
-            if let session = ws.sessionIdentifiers.first {
-                return session
+            if let task = latestTask {
+                return "Workspace · Session #\(task.displayNumber)"
+            }
+            return "Workspace · \(ws.shortWindowID) · \(ws.currentBranch)"
+        }()
+
+        let activitySnippet: String = {
+            if let tab = ws.activeEditorFile, !tab.isEmpty {
+                return tab
             }
             if let task = latestTask {
                 return task.title
             }
-            return "\(ws.shortWindowID) · \(ws.lastActiveAt.formatted(date: .omitted, time: .shortened))"
+            if let recent = ws.recentFileEvents?.first {
+                return recent.filePath
+            }
+            return isLive ? "Antigravity IDE active" : "Tap to resume session"
         }()
+
+        let cardInkBase = colorScheme == .dark
+            ? Color(red: 0.145, green: 0.157, blue: 0.251).opacity(0.92)
+            : AppTheme.deepIndigo.opacity(0.92)
 
         return Button {
             selectedWorkspaceID = ws.id
             environment.selectedWorkspaceID = ws.id
             controlRoomTargetID = ws.id
         } label: {
-            HStack(spacing: 10) {
-                projectIconTile(ws: ws, isLive: isLive)
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(cardInkBase)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(ws.displayName)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .lineLimit(1)
+                Image("ProjectCardSceneryBg")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(height: 92)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .opacity(0.76)
+                    .mask(
+                        LinearGradient(
+                            colors: [.white.opacity(0.18), .white.opacity(0.65), .white],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
 
-                    HStack(spacing: 4) {
-                        Image(systemName: hasApproval ? "clock.fill" : "circle.fill")
-                            .font(.system(size: hasApproval ? 10 : 6))
-                        Text(badgeTitle)
-                            .font(.caption2.weight(.semibold))
-                            .lineLimit(1)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                cardInkBase.opacity(0.92),
+                                cardInkBase.opacity(0.62),
+                                Color.clear
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+
+                HStack(spacing: 12) {
+                    ZStack(alignment: .topTrailing) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color(red: 0.10, green: 0.11, blue: 0.18))
+                                .frame(width: 50, height: 50)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(AppTheme.softWhite.opacity(0.16), lineWidth: 1)
+                                )
+
+                            if useGitHubMark || (!isLive && ws.repositoryID != nil) {
+                                GitHubMarkBadge(size: 32)
+                            } else {
+                                AntigravityBrandMark(size: 32)
+                            }
+                        }
+
+                        Circle()
+                            .fill(hasApproval ? AppTheme.mutedGold : (isLive ? Color(red: 0.22, green: 0.85, blue: 0.48) : AppTheme.textMuted))
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Color(red: 0.10, green: 0.11, blue: 0.18), lineWidth: 1.5))
+                            .offset(x: 2, y: -2)
                     }
-                    .foregroundStyle(badgeFG)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(badgeBG, in: Capsule())
 
-                    Text(subtitleLine)
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textMuted)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(ws.displayName)
+                            .font(.system(size: 16.5, weight: .bold))
+                            .foregroundStyle(AppTheme.softWhite)
+                            .lineLimit(1)
+
+                        Text(sessionSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.softWhite.opacity(0.76))
+                            .lineLimit(1)
+
+                        HStack(spacing: 7) {
+                            HStack(spacing: 4) {
+                                Image(systemName: pillIcon)
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text(pillTitle)
+                                    .font(.caption2.weight(.bold))
+                            }
+                            .foregroundStyle(hasApproval ? AppTheme.champagneGold : AppTheme.softWhite)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(pillColor.opacity(hasApproval ? 0.30 : 0.72), in: Capsule())
+                            .overlay(
+                                Capsule().strokeBorder(pillColor.opacity(0.65), lineWidth: 0.7)
+                            )
+
+                            Text("|")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.softWhite.opacity(0.45))
+
+                            Text(activitySnippet)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.softWhite.opacity(0.84))
+                                .lineLimit(1)
+                        }
+                        .padding(.top, 1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    ZStack {
+                        Circle()
+                            .fill(AppTheme.sakuraPink)
+                            .frame(width: 28, height: 28)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(AppTheme.deepIndigo)
+                    }
+                    .shadow(color: AppTheme.sakuraPink.opacity(0.35), radius: 5, x: 0, y: 1)
                 }
-
-                Spacer(minLength: 2)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .frame(width: 24, height: 24)
-                    .background(AppTheme.subtleSurface, in: Circle())
+                .padding(.horizontal, 13)
+                .padding(.vertical, 12)
             }
-            .padding(11)
-            .frame(width: compactWidth ? 238 : nil, alignment: .leading)
-            .frame(maxWidth: compactWidth ? 238 : .infinity, alignment: .leading)
-            .background(
-                colorScheme == .dark ? AppTheme.nightIndigoCard : AppTheme.softWhite,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
+            .frame(minHeight: 92)
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(
-                        hasApproval ? AppTheme.mutedGold.opacity(0.65) : AppTheme.hairlineBorder,
+                        LinearGradient(
+                            colors: [
+                                (hasApproval ? AppTheme.mutedGold : AppTheme.sakuraPink).opacity(0.55),
+                                AppTheme.softWhite.opacity(0.18),
+                                AppTheme.mutedGold.opacity(0.35)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
                         lineWidth: 1
                     )
             )
+            .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
         }
         .buttonStyle(.plain)
     }
 
-    private func projectIconTile(ws: CloudWorkspaceRecord, isLive: Bool) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(AppTheme.deepIndigo)
-                .frame(width: 44, height: 44)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .strokeBorder(AppTheme.mutedGold.opacity(isLive ? 0.55 : 0.2), lineWidth: 1)
-                )
-
-            if isLive {
-                AntigravityBrandMark(size: 28)
-            } else {
-                Image(systemName: "globe")
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(AppTheme.softWhite.opacity(0.88))
-            }
-        }
-    }
-
-    // MARK: - 4. Control Room Feature Card (Dark Indigo + Gold Halo Sakura + Night Pagoda)
+    // MARK: - 4. Control Room Feature Card (1:1 Gold Halo Sakura + Night Pagoda + Enter Pill)
 
     private var controlRoomFeatureCard: some View {
         Button {
@@ -579,31 +661,30 @@ struct HomeRemoteView: View {
                 Image("ControlRoomIndigoBg")
                     .resizable()
                     .scaledToFill()
-                    .frame(height: 118)
+                    .frame(height: 122)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .opacity(0.82)
+                    .opacity(0.88)
 
-                // Subtle left fade so text never clashes with silhouette artwork
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [AppTheme.deepIndigo.opacity(0.85), AppTheme.deepIndigo.opacity(0.35), Color.clear],
+                            colors: [AppTheme.deepIndigo.opacity(0.82), AppTheme.deepIndigo.opacity(0.30), Color.clear],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                     )
 
                 HStack(spacing: 14) {
-                    ControlRoomSakuraHalo(size: 68)
+                    ControlRoomSakuraHalo(size: 74)
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Control Room")
                             .font(AppTheme.editorialFont(size: 22, weight: .bold))
                             .foregroundStyle(AppTheme.softWhite)
 
-                        Text("Your Antigravity sessions, under control.")
+                        Text("Manage your Antigravity sessions with ease.")
                             .font(.caption)
-                            .foregroundStyle(AppTheme.softWhite.opacity(0.84))
+                            .foregroundStyle(AppTheme.softWhite.opacity(0.86))
                             .lineLimit(2)
 
                         if let ws = selectedWorkspace {
@@ -616,38 +697,47 @@ struct HomeRemoteView: View {
 
                     Spacer(minLength: 4)
 
-                    ZStack {
-                        Circle()
-                            .fill(AppTheme.champagneGold)
-                            .frame(width: 34, height: 34)
+                    HStack(spacing: 4) {
+                        Text("Enter")
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(AppTheme.deepIndigo)
+                            .font(.system(size: 11, weight: .bold))
                     }
-                    .shadow(color: AppTheme.mutedGold.opacity(0.35), radius: 6, x: 0, y: 2)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.deepIndigo)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(
+                        LinearGradient(
+                            colors: [AppTheme.champagneGold, Color(red: 0.87, green: 0.74, blue: 0.50)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: Capsule()
+                    )
+                    .shadow(color: AppTheme.mutedGold.opacity(0.42), radius: 8, x: 0, y: 2)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 15)
                 .padding(.vertical, 14)
             }
-            .frame(minHeight: 116)
+            .frame(minHeight: 122)
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
-                            colors: [AppTheme.mutedGold.opacity(0.75), AppTheme.sakuraPink.opacity(0.45), AppTheme.mutedGold.opacity(0.6)],
+                            colors: [AppTheme.champagneGold.opacity(0.75), AppTheme.sakuraPink.opacity(0.45), AppTheme.mutedGold.opacity(0.65)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
                         lineWidth: 1.15
                     )
             )
-            .shadow(color: AppTheme.deepIndigo.opacity(0.24), radius: 14, x: 0, y: 6)
+            .shadow(color: Color.black.opacity(0.32), radius: 14, x: 0, y: 6)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Open Antigravity Control Room")
+        .accessibilityLabel("Enter Antigravity Control Room")
     }
 
-    // MARK: - 5. Quick Actions Row (4 Square Washi Tiles)
+    // MARK: - 5. Quick Actions Strip (4 Dark Glass Tiles + Gold Line Icons)
 
     private var quickActionsStrip: some View {
         let pendingCount = environment.remoteControlStore.pendingPermissionsCount
@@ -656,10 +746,10 @@ struct HomeRemoteView: View {
             quickActionTile(title: "Send Prompt", symbol: "ellipsis.message", badgeCount: 0) {
                 environment.presentedOverlayRoute = .sendPrompt
             }
-            quickActionTile(title: "Approvals", symbol: "checkmark.circle", badgeCount: pendingCount) {
+            quickActionTile(title: "Approvals", symbol: "checkmark.shield", badgeCount: pendingCount) {
                 environment.presentedOverlayRoute = .approvals
             }
-            quickActionTile(title: "Activity", symbol: "chart.bar.fill", badgeCount: 0) {
+            quickActionTile(title: "Activity", symbol: "chart.bar", badgeCount: 0) {
                 environment.presentedOverlayRoute = .activity
             }
             quickActionTile(title: "Files", symbol: "folder", badgeCount: 0) {
@@ -669,19 +759,31 @@ struct HomeRemoteView: View {
     }
 
     private func quickActionTile(title: String, symbol: String, badgeCount: Int, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let tileBG = colorScheme == .dark
+            ? LinearGradient(
+                colors: [Color(red: 0.17, green: 0.18, blue: 0.28).opacity(0.92), Color(red: 0.12, green: 0.13, blue: 0.21).opacity(0.95)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            : LinearGradient(
+                colors: [AppTheme.cardBackground, AppTheme.softBlush.opacity(0.45)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+        return Button(action: action) {
             VStack(spacing: 8) {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: symbol)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(colorScheme == .dark ? AppTheme.champagneGold : AppTheme.deepIndigo)
                         .frame(width: 30, height: 28)
 
                     if badgeCount > 0 {
                         Text("\(badgeCount)")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
+                            .padding(.horizontal, 5.5)
                             .padding(.vertical, 1.5)
                             .background(AppTheme.vermilionRed, in: Capsule())
                             .offset(x: 9, y: -5)
@@ -696,30 +798,22 @@ struct HomeRemoteView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .padding(.horizontal, 4)
-            .background(
-                LinearGradient(
-                    colors: [
-                        AppTheme.cardBackground,
-                        colorScheme == .dark ? AppTheme.nightIndigoCard : AppTheme.softBlush.opacity(0.45)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
+            .background(tileBG, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(
-                        badgeCount > 0 ? AppTheme.mutedGold.opacity(0.75) : AppTheme.hairlineBorder,
+                        badgeCount > 0
+                            ? AppTheme.mutedGold.opacity(0.75)
+                            : (colorScheme == .dark ? AppTheme.mutedGold.opacity(0.28) : AppTheme.hairlineBorder),
                         lineWidth: 1
                     )
             )
-            .shadow(color: Color.black.opacity(0.03), radius: 8, x: 0, y: 2)
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.04), radius: 8, x: 0, y: 3)
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 6. Live Preview Card (Shown Strictly When Verified Preview URL Exists)
+    // MARK: - 6. Live Preview Card
 
     private var verifiedPreviewBannerData: (url: URL, label: String, taskID: UUID?)? {
         for task in tasks {
@@ -757,15 +851,15 @@ struct HomeRemoteView: View {
                     }
                 }
                 .font(.caption.weight(.bold))
-                .foregroundStyle(AppTheme.softWhite)
+                .foregroundStyle(AppTheme.deepIndigo)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(AppTheme.deepIndigo, in: Capsule())
+                .background(AppTheme.champagneGold, in: Capsule())
             }
         }
     }
 
-    // MARK: - 7. Recent Activity Card (1:1 Timeline with Real Backend Events)
+    // MARK: - 7. Recent Activity Panel (Dark Glass + Sakura Branch Silhouette + Timeline)
 
     private struct HomeActivityRow: Identifiable {
         let id: String
@@ -798,9 +892,9 @@ struct HomeRemoteView: View {
             let tint: Color
             switch task.status {
             case .completed, .approved, .prCreated:
-                title = "Task completed cleanly"
+                title = "Task completed successfully"
                 symbol = "checkmark.circle.fill"
-                tint = AppTheme.success
+                tint = AppTheme.sakuraSuccess
             case .waitingPermission, .reviewRequired:
                 title = "Approval required"
                 symbol = "clock.fill"
@@ -812,7 +906,7 @@ struct HomeRemoteView: View {
             default:
                 title = task.status.displayTitle
                 symbol = "bolt.circle.fill"
-                tint = AppTheme.purple
+                tint = Color(red: 0.56, green: 0.36, blue: 0.96)
             }
             rows.append(HomeActivityRow(
                 id: "task-\(task.id.uuidString)",
@@ -844,29 +938,45 @@ struct HomeRemoteView: View {
 
     private var recentActivityCard: some View {
         let items = recentActivityItems
+        let panelBase = colorScheme == .dark
+            ? Color(red: 0.133, green: 0.145, blue: 0.231).opacity(0.92)
+            : AppTheme.cardBackground
 
-        return SectionCard(padding: 15) {
+        return ZStack(alignment: .bottomTrailing) {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(panelBase)
+
+            if colorScheme == .dark {
+                Image("ActivityCardSakuraBg")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(0.62)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 8) {
                         Image(systemName: "waveform")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.textPrimary)
                         Text("Recent Activity")
-                            .font(.headline.weight(.bold))
+                            .font(AppTheme.editorialFont(size: 18, weight: .bold))
                             .foregroundStyle(AppTheme.textPrimary)
                     }
                     Spacer()
                     Button {
                         environment.presentedOverlayRoute = .activity
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 4) {
                             Text("See All")
                             Image(systemName: "arrow.right")
                                 .font(.caption2.weight(.bold))
                         }
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .foregroundStyle(AppTheme.champagneGold)
                     }
                     .buttonStyle(.plain)
                 }
@@ -880,13 +990,13 @@ struct HomeRemoteView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(AppTheme.mutedGold.opacity(0.6), lineWidth: 1)
+                                    .strokeBorder(AppTheme.mutedGold.opacity(0.65), lineWidth: 1)
                             )
                         VStack(alignment: .leading, spacing: 2) {
                             Text("No recent activity yet")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.textPrimary)
-                            Text("Antigravity tasks, approvals, and workspace file updates will appear here.")
+                            Text("Antigravity tasks, approvals, and workspace updates will stream here.")
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
@@ -905,13 +1015,13 @@ struct HomeRemoteView: View {
                                 HStack(alignment: .top, spacing: 11) {
                                     VStack(spacing: 3) {
                                         Circle()
-                                            .fill(AppTheme.sakuraPink.opacity(0.7))
+                                            .fill(AppTheme.sakuraPink.opacity(0.8))
                                             .frame(width: 6, height: 6)
                                             .padding(.top, 9)
                                         if index < items.count - 1 {
                                             Rectangle()
-                                                .fill(AppTheme.sakuraPink.opacity(0.32))
-                                                .frame(width: 1.5, height: 30)
+                                                .fill(AppTheme.sakuraPink.opacity(0.34))
+                                                .frame(width: 1.5, height: 28)
                                         }
                                     }
 
@@ -946,7 +1056,13 @@ struct HomeRemoteView: View {
                     }
                 }
             }
+            .padding(16)
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(AppTheme.hairlineBorder, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.24), radius: 12, x: 0, y: 4)
     }
 
     // MARK: - Sheets
@@ -994,7 +1110,7 @@ struct HomeRemoteView: View {
                             }
                             .font(.caption.weight(.bold))
                             .buttonStyle(.borderedProminent)
-                            .tint(AppTheme.deepIndigo)
+                            .tint(AppTheme.mutedGold)
                         }
                     }
                 }
@@ -1056,7 +1172,7 @@ struct HomeRemoteView: View {
     private func statusBanner(_ text: String, isError: Bool) -> some View {
         Text(text)
             .font(.caption.weight(.medium))
-            .foregroundStyle(isError ? AppTheme.vermilionRed : AppTheme.success)
+            .foregroundStyle(isError ? AppTheme.vermilionRed : AppTheme.sakuraSuccess)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(isError ? AppTheme.dangerSoft : AppTheme.successSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

@@ -2,47 +2,60 @@ import SwiftUI
 
 // MARK: - Editorial Japanese Sakura Marks & Emblems
 
-/// Circular brush Enso ring wrapping a five-petal Sakura emblem (matching 1:1 Home Header logo).
+/// Circular midnight brush Enso ring with fine gold calligraphy stroke wrapping the notched Sakura emblem.
 struct SakuraEnsoEmblem: View {
-    var size: CGFloat = 52
+    var size: CGFloat = 56
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
             Circle()
-                .fill(colorScheme == .dark ? AppTheme.deepIndigo.opacity(0.9) : AppTheme.softWhite.opacity(0.75))
-                .frame(width: size * 0.92, height: size * 0.92)
+                .fill(
+                    RadialGradient(
+                        colors: colorScheme == .dark
+                            ? [AppTheme.deepIndigo, AppTheme.nightIndigoSurface]
+                            : [AppTheme.softWhite.opacity(0.9), AppTheme.warmIvory],
+                        center: .center,
+                        startRadius: 4,
+                        endRadius: size * 0.5
+                    )
+                )
+                .frame(width: size * 0.90, height: size * 0.90)
 
             Circle()
-                .trim(from: 0.06, to: 0.94)
+                .trim(from: 0.05, to: 0.94)
                 .stroke(
                     AngularGradient(
-                        colors: colorScheme == .dark
-                            ? [AppTheme.mutedGold, AppTheme.sakuraPink.opacity(0.65), AppTheme.mutedGold]
-                            : [AppTheme.inkBlack.opacity(0.88), AppTheme.warmBrown.opacity(0.75), AppTheme.mutedGold.opacity(0.85), AppTheme.inkBlack.opacity(0.82)],
+                        colors: [
+                            AppTheme.champagneGold,
+                            AppTheme.mutedGold,
+                            AppTheme.sakuraPink.opacity(0.75),
+                            AppTheme.champagneGold
+                        ],
                         center: .center
                     ),
-                    style: StrokeStyle(lineWidth: max(2.2, size * 0.065), lineCap: .round)
+                    style: StrokeStyle(lineWidth: max(2.2, size * 0.055), lineCap: .round)
                 )
-                .rotationEffect(.degrees(-24))
+                .rotationEffect(.degrees(-22))
                 .frame(width: size, height: size)
 
             Circle()
-                .trim(from: 0.12, to: 0.80)
-                .stroke(AppTheme.mutedGold.opacity(0.45), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-                .rotationEffect(.degrees(18))
+                .trim(from: 0.14, to: 0.82)
+                .stroke(AppTheme.mutedGold.opacity(0.55), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+                .rotationEffect(.degrees(22))
                 .frame(width: size * 0.84, height: size * 0.84)
 
-            SakuraBlossomMark(size: size * 0.56)
+            SakuraBlossomMark(size: size * 0.58)
+                .shadow(color: AppTheme.sakuraPink.opacity(0.45), radius: 6, x: 0, y: 0)
         }
         .frame(width: size, height: size)
-        .shadow(color: AppTheme.mutedGold.opacity(0.18), radius: 6, x: 0, y: 2)
+        .shadow(color: AppTheme.mutedGold.opacity(0.28), radius: 8, x: 0, y: 2)
     }
 }
 
-/// Luminous concentric gold halo + Sakura emblem inside Control Room dark-indigo card.
+/// Luminous multi-ring gold halo + delicate star glints around the Control Room Sakura emblem.
 struct ControlRoomSakuraHalo: View {
-    var size: CGFloat = 68
+    var size: CGFloat = 74
 
     var body: some View {
         ZStack {
@@ -50,40 +63,125 @@ struct ControlRoomSakuraHalo: View {
                 .fill(
                     RadialGradient(
                         colors: [
-                            AppTheme.mutedGold.opacity(0.26),
-                            AppTheme.sakuraPink.opacity(0.10),
+                            AppTheme.sakuraPink.opacity(0.24),
+                            AppTheme.mutedGold.opacity(0.18),
                             Color.clear
                         ],
                         center: .center,
-                        startRadius: 4,
+                        startRadius: 6,
                         endRadius: size * 0.72
                     )
                 )
                 .frame(width: size * 1.25, height: size * 1.25)
 
             Circle()
-                .strokeBorder(
+                .trim(from: 0.04, to: 0.90)
+                .stroke(
                     AngularGradient(
                         colors: [
-                            AppTheme.mutedGold.opacity(0.95),
-                            AppTheme.champagneGold.opacity(0.45),
-                            AppTheme.sakuraPink.opacity(0.7),
-                            AppTheme.mutedGold.opacity(0.9)
+                            AppTheme.champagneGold,
+                            AppTheme.mutedGold.opacity(0.28),
+                            AppTheme.sakuraPink.opacity(0.85),
+                            AppTheme.champagneGold
                         ],
                         center: .center
                     ),
-                    lineWidth: 1.4
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
                 )
+                .rotationEffect(.degrees(-32))
                 .frame(width: size, height: size)
 
             Circle()
-                .strokeBorder(AppTheme.mutedGold.opacity(0.32), lineWidth: 0.8)
-                .frame(width: size * 0.84, height: size * 0.84)
+                .strokeBorder(AppTheme.mutedGold.opacity(0.45), lineWidth: 0.9)
+                .frame(width: size * 0.82, height: size * 0.82)
 
-            SakuraBlossomMark(size: size * 0.54)
-                .shadow(color: AppTheme.sakuraPink.opacity(0.45), radius: 8, x: 0, y: 0)
+            Circle()
+                .trim(from: 0.12, to: 0.68)
+                .stroke(AppTheme.champagneGold.opacity(0.65), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
+                .rotationEffect(.degrees(140))
+                .frame(width: size * 1.09, height: size * 1.09)
+
+            // Tiny golden starlight flecks
+            Image(systemName: "sparkle")
+                .font(.system(size: 9))
+                .foregroundStyle(AppTheme.champagneGold)
+                .offset(x: size * 0.42, y: -size * 0.34)
+
+            Image(systemName: "sparkle")
+                .font(.system(size: 7))
+                .foregroundStyle(AppTheme.sakuraPink)
+                .offset(x: -size * 0.44, y: size * 0.30)
+
+            SakuraBlossomMark(size: size * 0.56)
+                .shadow(color: AppTheme.sakuraPink.opacity(0.55), radius: 10, x: 0, y: 0)
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// Delicate curved golden horizon filigree separating the hero scene from cards below.
+struct SakuraHeroHorizonWave: View {
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: h * 0.72))
+                path.addCurve(
+                    to: CGPoint(x: w, y: h * 0.25),
+                    control1: CGPoint(x: w * 0.34, y: h * 0.05),
+                    control2: CGPoint(x: w * 0.68, y: h * 0.98)
+                )
+            }
+            .stroke(
+                LinearGradient(
+                    colors: [
+                        AppTheme.mutedGold.opacity(0.08),
+                        AppTheme.champagneGold.opacity(0.75),
+                        AppTheme.sakuraPink.opacity(0.45),
+                        AppTheme.mutedGold.opacity(0.15)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ),
+                lineWidth: 1.15
+            )
+        }
+        .frame(height: 16)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Subtle Japanese Seigaiha (concentric fan wave arcs) filigree for bottom corners behind the curved dock.
+struct SeigaihaGoldCorners: View {
+    var body: some View {
+        HStack {
+            seigaihaCluster
+            Spacer()
+            seigaihaCluster
+                .scaleEffect(x: -1, y: 1)
+        }
+        .frame(height: 82)
+        .allowsHitTesting(false)
+    }
+
+    private var seigaihaCluster: some View {
+        ZStack(alignment: .bottomLeading) {
+            ForEach(0..<4, id: \.self) { ring in
+                Circle()
+                    .stroke(AppTheme.mutedGold.opacity(0.28 - Double(ring) * 0.04), lineWidth: 0.9)
+                    .frame(width: CGFloat(34 + ring * 20), height: CGFloat(34 + ring * 20))
+                    .offset(x: -10, y: 16)
+            }
+            ForEach(0..<3, id: \.self) { ring in
+                Circle()
+                    .stroke(AppTheme.mutedGold.opacity(0.22 - Double(ring) * 0.04), lineWidth: 0.8)
+                    .frame(width: CGFloat(28 + ring * 18), height: CGFloat(28 + ring * 18))
+                    .offset(x: 24, y: 24)
+            }
+        }
+        .frame(width: 90, height: 82)
+        .clipped()
     }
 }
 
@@ -104,14 +202,14 @@ struct DriftingSakuraPetalsView: View {
     }
 
     private let seeds: [PetalSeed] = [
-        .init(id: 0, xFraction: 0.14, yBase: 0.12, size: 7.5, driftAmp: 14, speed: 0.22, rotationBase: -24, opacity: 0.62),
-        .init(id: 1, xFraction: 0.28, yBase: 0.24, size: 6.0, driftAmp: 10, speed: 0.18, rotationBase: 18, opacity: 0.52),
-        .init(id: 2, xFraction: 0.48, yBase: 0.08, size: 8.0, driftAmp: 18, speed: 0.25, rotationBase: -35, opacity: 0.58),
-        .init(id: 3, xFraction: 0.67, yBase: 0.19, size: 6.5, driftAmp: 12, speed: 0.16, rotationBase: 28, opacity: 0.48),
-        .init(id: 4, xFraction: 0.86, yBase: 0.34, size: 7.0, driftAmp: 11, speed: 0.21, rotationBase: -16, opacity: 0.50),
-        .init(id: 5, xFraction: 0.72, yBase: 0.74, size: 6.5, driftAmp: 12, speed: 0.15, rotationBase: 38, opacity: 0.45),
-        .init(id: 6, xFraction: 0.22, yBase: 0.80, size: 5.8, driftAmp: 9, speed: 0.19, rotationBase: -22, opacity: 0.42),
-        .init(id: 7, xFraction: 0.54, yBase: 0.85, size: 7.2, driftAmp: 15, speed: 0.17, rotationBase: 14, opacity: 0.46)
+        .init(id: 0, xFraction: 0.14, yBase: 0.12, size: 7.5, driftAmp: 14, speed: 0.22, rotationBase: -24, opacity: 0.65),
+        .init(id: 1, xFraction: 0.28, yBase: 0.24, size: 6.0, driftAmp: 10, speed: 0.18, rotationBase: 18, opacity: 0.55),
+        .init(id: 2, xFraction: 0.48, yBase: 0.08, size: 8.0, driftAmp: 18, speed: 0.25, rotationBase: -35, opacity: 0.60),
+        .init(id: 3, xFraction: 0.67, yBase: 0.19, size: 6.5, driftAmp: 12, speed: 0.16, rotationBase: 28, opacity: 0.50),
+        .init(id: 4, xFraction: 0.86, yBase: 0.34, size: 7.0, driftAmp: 11, speed: 0.21, rotationBase: -16, opacity: 0.52),
+        .init(id: 5, xFraction: 0.72, yBase: 0.74, size: 6.5, driftAmp: 12, speed: 0.15, rotationBase: 38, opacity: 0.48),
+        .init(id: 6, xFraction: 0.22, yBase: 0.80, size: 5.8, driftAmp: 9, speed: 0.19, rotationBase: -22, opacity: 0.45),
+        .init(id: 7, xFraction: 0.54, yBase: 0.85, size: 7.2, driftAmp: 15, speed: 0.17, rotationBase: 14, opacity: 0.48)
     ]
 
     var body: some View {
@@ -159,10 +257,10 @@ struct DriftingSakuraPetalsView: View {
 
 // MARK: - Ambient Japanese Sakura Landscapes
 
-/// Top Japanese Sakura + Mount Fuji + Chureito Pagoda canvas artwork (light washi or night indigo).
+/// Rich top Japanese Midnight / Washi Sakura + Mount Fuji + Moon + Torii + Pagoda backdrop.
 struct SakuraTopLandscape: View {
-    var height: CGFloat = 310
-    var opacity: Double = 0.94
+    var height: CGFloat = 415
+    var opacity: Double = 0.98
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -177,8 +275,9 @@ struct SakuraTopLandscape: View {
                     LinearGradient(
                         colors: [
                             .white,
-                            .white.opacity(0.95),
-                            .white.opacity(0.55),
+                            .white,
+                            .white.opacity(0.88),
+                            .white.opacity(0.45),
                             .clear
                         ],
                         startPoint: .top,
@@ -186,11 +285,11 @@ struct SakuraTopLandscape: View {
                     )
                 )
 
-            // Soft left-side readability veil so typography over the left sakura canopy stays razor crisp
+            // Crisp left readability glaze without washing out Moon, Fuji, Torii, or Pagoda on right
             LinearGradient(
                 colors: [
-                    AppTheme.canvasBackground.opacity(colorScheme == .dark ? 0.42 : 0.30),
-                    AppTheme.canvasBackground.opacity(0.10),
+                    AppTheme.canvasBackground.opacity(colorScheme == .dark ? 0.34 : 0.24),
+                    AppTheme.canvasBackground.opacity(0.06),
                     Color.clear
                 ],
                 startPoint: .leading,
@@ -204,9 +303,9 @@ struct SakuraTopLandscape: View {
     }
 }
 
-/// Subtle Japanese Torii gate, misty Fuji silhouette, and blossom corners anchored behind scroll footer.
+/// Subtle Japanese Torii/blossom wash & Seigaiha golden waves anchored behind scroll footer.
 struct SakuraBottomLandscape: View {
-    var height: CGFloat = 145
+    var height: CGFloat = 140
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -216,100 +315,22 @@ struct SakuraBottomLandscape: View {
             ZStack(alignment: .bottom) {
                 RadialGradient(
                     colors: [
-                        AppTheme.mutedGold.opacity(colorScheme == .dark ? 0.14 : 0.16),
-                        AppTheme.sakuraPink.opacity(0.10),
+                        AppTheme.sakuraPink.opacity(colorScheme == .dark ? 0.12 : 0.14),
+                        AppTheme.mutedGold.opacity(0.08),
                         Color.clear
                     ],
-                    center: .init(x: 0.72, y: 0.55),
-                    startRadius: 8,
-                    endRadius: w * 0.58
+                    center: .init(x: 0.5, y: 0.7),
+                    startRadius: 12,
+                    endRadius: w * 0.65
                 )
 
-                Path { path in
-                    path.move(to: CGPoint(x: 0, y: h))
-                    path.addLine(to: CGPoint(x: 0, y: h * 0.72))
-                    path.addQuadCurve(
-                        to: CGPoint(x: w * 0.56, y: h * 0.68),
-                        control: CGPoint(x: w * 0.28, y: h * 0.76)
-                    )
-                    path.addQuadCurve(
-                        to: CGPoint(x: w, y: h * 0.56),
-                        control: CGPoint(x: w * 0.84, y: h * 0.56)
-                    )
-                    path.addLine(to: CGPoint(x: w, y: h))
-                    path.closeSubpath()
+                if colorScheme == .dark {
+                    SeigaihaGoldCorners()
                 }
-                .fill(AppTheme.sakuraPink.opacity(colorScheme == .dark ? 0.08 : 0.12))
-
-                ToriiGateMark()
-                    .frame(width: 58, height: 54)
-                    .opacity(colorScheme == .dark ? 0.26 : 0.28)
-                    .position(x: w * 0.84, y: h - 38)
-
-                HStack {
-                    HStack(spacing: 5) {
-                        SakuraBlossomMark(size: 14).opacity(0.42)
-                        SakuraBlossomMark(size: 10).opacity(0.28).offset(y: 5)
-                    }
-                    .padding(.leading, 18)
-                    Spacer()
-                    HStack(spacing: 5) {
-                        SakuraBlossomMark(size: 10).opacity(0.28).offset(y: 4)
-                        SakuraBlossomMark(size: 14).opacity(0.42)
-                    }
-                    .padding(.trailing, 18)
-                }
-                .padding(.bottom, 14)
             }
-            .mask(
-                LinearGradient(
-                    colors: [.clear, .white.opacity(0.7), .white],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
         }
         .frame(height: height)
         .allowsHitTesting(false)
-    }
-}
-
-private struct ToriiGateMark: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            ZStack {
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: h * 0.16))
-                    p.addQuadCurve(to: CGPoint(x: w, y: h * 0.16), control: CGPoint(x: w * 0.5, y: h * 0.24))
-                    p.addLine(to: CGPoint(x: w * 0.94, y: h * 0.26))
-                    p.addQuadCurve(to: CGPoint(x: w * 0.06, y: h * 0.26), control: CGPoint(x: w * 0.5, y: h * 0.30))
-                    p.closeSubpath()
-                }
-                .fill(AppTheme.vermilionRed)
-
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(AppTheme.vermilionRed)
-                    .frame(width: w * 0.78, height: h * 0.08)
-                    .position(x: w * 0.5, y: h * 0.42)
-
-                Rectangle()
-                    .fill(AppTheme.vermilionRed)
-                    .frame(width: w * 0.09, height: h * 0.16)
-                    .position(x: w * 0.5, y: h * 0.33)
-
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(AppTheme.vermilionRed)
-                    .frame(width: w * 0.11, height: h * 0.76)
-                    .position(x: w * 0.27, y: h * 0.62)
-
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(AppTheme.vermilionRed)
-                    .frame(width: w * 0.11, height: h * 0.76)
-                    .position(x: w * 0.73, y: h * 0.62)
-            }
-        }
     }
 }
 
@@ -324,14 +345,9 @@ struct SakuraBranchOverlay: View {
                 Path { path in
                     path.move(to: CGPoint(x: 0, y: h * 0.12))
                     path.addQuadCurve(to: CGPoint(x: w * 0.45, y: h * 0.46), control: CGPoint(x: w * 0.24, y: h * 0.22))
-                    path.move(to: CGPoint(x: w * 0.74, y: 0))
-                    path.addQuadCurve(to: CGPoint(x: w * 0.95, y: h * 0.55), control: CGPoint(x: w * 0.86, y: h * 0.28))
                 }
                 .stroke(AppTheme.warmBrown.opacity(0.24), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-
                 SakuraBlossomMark(size: 16).opacity(0.55).position(x: w * 0.18, y: h * 0.24)
-                SakuraBlossomMark(size: 12).opacity(0.42).position(x: w * 0.42, y: h * 0.46)
-                SakuraBlossomMark(size: 18).opacity(0.52).position(x: w * 0.88, y: h * 0.34)
             }
             .scaleEffect(x: flipped ? -1 : 1, y: 1)
         }
@@ -348,18 +364,18 @@ struct SakuraTopWatermark: View {
     }
 }
 
-/// Primary Japanese Sakura Edition scaffold with Washi/Indigo landscape canvas and gentle falling petals.
+/// Primary Japanese Sakura Edition scaffold rendering deep Midnight Indigo / Washi canvas and ambient landscape.
 struct SakuraScreenScaffold<Content: View>: View {
-    var topHeight: CGFloat = 310
-    var topOpacity: Double = 0.92
-    var bottomHeight: CGFloat = 140
+    var topHeight: CGFloat = 415
+    var topOpacity: Double = 0.98
+    var bottomHeight: CGFloat = 135
     var showPetals: Bool = true
     let content: Content
 
     init(
-        topHeight: CGFloat = 310,
-        topOpacity: Double = 0.92,
-        bottomHeight: CGFloat = 140,
+        topHeight: CGFloat = 415,
+        topOpacity: Double = 0.98,
+        bottomHeight: CGFloat = 135,
         showPetals: Bool = true,
         @ViewBuilder content: () -> Content
     ) {
@@ -396,7 +412,7 @@ struct SakuraScreenScaffold<Content: View>: View {
 // MARK: - Dark Indigo Curved Bottom Dock (1:1 Reference Match)
 
 struct ArchDockShape: Shape {
-    var archWidth: CGFloat = 94
+    var archWidth: CGFloat = 96
     var archRise: CGFloat = 16
     var cornerRadius: CGFloat = 26
 
@@ -443,42 +459,43 @@ struct SakuraCurvedDockBar: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            // Deep Japanese Indigo curved bar spanning down cleanly into bottom home-indicator safe area
             ZStack(alignment: .top) {
-                ArchDockShape(archWidth: 96, archRise: 16, cornerRadius: 26)
+                ArchDockShape(archWidth: 98, archRise: 16, cornerRadius: 26)
                     .fill(
                         LinearGradient(
-                            colors: [AppTheme.deepIndigo, AppTheme.nightIndigoSurface],
+                            colors: [
+                                Color(red: 0.133, green: 0.145, blue: 0.239).opacity(0.96),
+                                AppTheme.nightIndigoSurface.opacity(0.98)
+                            ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
                     .ignoresSafeArea(edges: .bottom)
 
-                ArchDockShape(archWidth: 96, archRise: 16, cornerRadius: 26)
+                ArchDockShape(archWidth: 98, archRise: 16, cornerRadius: 26)
                     .stroke(
                         LinearGradient(
                             colors: [
-                                AppTheme.mutedGold.opacity(0.28),
-                                AppTheme.mutedGold.opacity(0.75),
-                                AppTheme.mutedGold.opacity(0.28)
+                                AppTheme.mutedGold.opacity(0.24),
+                                AppTheme.champagneGold.opacity(0.85),
+                                AppTheme.mutedGold.opacity(0.24)
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
                         ),
-                        lineWidth: 1.1
+                        lineWidth: 1.15
                     )
             }
-            .shadow(color: Color.black.opacity(0.22), radius: 14, x: 0, y: -3)
-            .frame(height: 76)
+            .shadow(color: Color.black.opacity(0.35), radius: 16, x: 0, y: -4)
+            .frame(height: 78)
 
-            // 4 Tabs + Center Spacer for Medallion
             HStack(spacing: 0) {
                 dockTabItem(tab: .home, title: "Home", symbol: "house", selectedSymbol: "house.fill", badgeCount: 0)
                 dockTabItem(tab: .projects, title: "Projects", symbol: "square.grid.2x2", selectedSymbol: "square.grid.2x2.fill", badgeCount: pendingApprovalsCount)
 
-                Spacer(minLength: 74)
-                    .frame(width: 78)
+                Spacer(minLength: 76)
+                    .frame(width: 80)
 
                 dockTabItem(tab: .voice, title: "Voice", symbol: "waveform", selectedSymbol: "waveform", badgeCount: isRecordingVoice ? 1 : 0)
                 dockTabItem(tab: .settings, title: "Settings", symbol: "gearshape", selectedSymbol: "gearshape.fill", badgeCount: 0)
@@ -486,37 +503,37 @@ struct SakuraCurvedDockBar: View {
             .padding(.horizontal, 10)
             .padding(.top, 22)
 
-            // Raised Center Sakura Medallion (Quick Prompt & Control Composer)
             Button(action: onCenterCommandTap) {
                 ZStack {
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: [AppTheme.nightIndigoCard, AppTheme.deepIndigo],
+                                colors: [Color(red: 0.18, green: 0.19, blue: 0.31), AppTheme.nightIndigoSurface],
                                 center: .center,
                                 startRadius: 4,
-                                endRadius: 28
+                                endRadius: 29
                             )
                         )
-                        .frame(width: 54, height: 54)
+                        .frame(width: 56, height: 56)
                         .overlay(
                             Circle()
                                 .strokeBorder(
                                     LinearGradient(
-                                        colors: [AppTheme.champagneGold, AppTheme.mutedGold],
+                                        colors: [AppTheme.champagneGold, AppTheme.mutedGold, AppTheme.sakuraPink.opacity(0.75)],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     ),
-                                    lineWidth: 1.7
+                                    lineWidth: 1.85
                                 )
                         )
-                        .shadow(color: AppTheme.mutedGold.opacity(0.32), radius: 8, x: 0, y: 3)
+                        .shadow(color: AppTheme.mutedGold.opacity(0.36), radius: 10, x: 0, y: 2)
 
-                    SakuraBlossomMark(size: 30)
+                    SakuraBlossomMark(size: 32)
+                        .shadow(color: AppTheme.sakuraPink.opacity(0.45), radius: 6, x: 0, y: 0)
                 }
             }
             .buttonStyle(.plain)
-            .offset(y: -4)
+            .offset(y: -5)
             .accessibilityLabel("Quick Command Composer")
         }
         .frame(height: 78)
@@ -544,7 +561,7 @@ struct SakuraCurvedDockBar: View {
                 }
                 Text(title)
                     .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? AppTheme.softWhite : AppTheme.softWhite.opacity(0.65))
+                    .foregroundStyle(isSelected ? AppTheme.softWhite : AppTheme.softWhite.opacity(0.66))
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
@@ -554,7 +571,7 @@ struct SakuraCurvedDockBar: View {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(
                                 RadialGradient(
-                                    colors: [AppTheme.sakuraPink.opacity(0.24), AppTheme.sakuraPink.opacity(0.03)],
+                                    colors: [AppTheme.sakuraPink.opacity(0.28), AppTheme.sakuraPink.opacity(0.02)],
                                     center: .center,
                                     startRadius: 2,
                                     endRadius: 38
@@ -567,7 +584,7 @@ struct SakuraCurvedDockBar: View {
                 if isSelected {
                     Capsule()
                         .fill(AppTheme.sakuraPink)
-                        .frame(width: 22, height: 2)
+                        .frame(width: 24, height: 2)
                 }
             }
         }

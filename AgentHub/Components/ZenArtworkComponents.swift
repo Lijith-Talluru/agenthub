@@ -39,27 +39,87 @@ struct AgentHubEnsoLogo: View {
     }
 }
 
+struct SakuraPetalShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+        // Authentic cherry blossom petal tapering at base with iconic V-cleft tip
+        path.move(to: CGPoint(x: w * 0.50, y: h))
+        path.addCurve(
+            to: CGPoint(x: w * 0.08, y: h * 0.34),
+            control1: CGPoint(x: w * 0.14, y: h * 0.78),
+            control2: CGPoint(x: w * 0.04, y: h * 0.56)
+        )
+        path.addQuadCurve(
+            to: CGPoint(x: w * 0.41, y: h * 0.02),
+            control: CGPoint(x: w * 0.14, y: h * 0.05)
+        )
+        path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.15))
+        path.addLine(to: CGPoint(x: w * 0.59, y: h * 0.02))
+        path.addQuadCurve(
+            to: CGPoint(x: w * 0.92, y: h * 0.34),
+            control: CGPoint(x: w * 0.86, y: h * 0.05)
+        )
+        path.addCurve(
+            to: CGPoint(x: w * 0.50, y: h),
+            control1: CGPoint(x: w * 0.96, y: h * 0.56),
+            control2: CGPoint(x: w * 0.86, y: h * 0.78)
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct SakuraBlossomMark: View {
     var size: CGFloat = 24
 
     var body: some View {
         ZStack {
             ForEach(0..<5, id: \.self) { index in
-                Ellipse()
+                SakuraPetalShape()
                     .fill(
                         LinearGradient(
-                            colors: [Color(red: 0.99, green: 0.80, blue: 0.85), Color(red: 0.93, green: 0.54, blue: 0.64)],
+                            colors: [
+                                Color(red: 0.996, green: 0.835, blue: 0.875),
+                                Color(red: 0.937, green: 0.616, blue: 0.690),
+                                Color(red: 0.824, green: 0.357, blue: 0.490)
+                            ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
-                    .frame(width: size * 0.38, height: size * 0.54)
-                    .offset(y: -size * 0.26)
+                    .overlay(
+                        SakuraPetalShape()
+                            .stroke(Color.white.opacity(0.28), lineWidth: max(0.4, size * 0.015))
+                    )
+                    .frame(width: size * 0.42, height: size * 0.50)
+                    .offset(y: -size * 0.25)
                     .rotationEffect(.degrees(Double(index) * 72))
             }
+
+            // Delicate stamen rays
+            ForEach(0..<8, id: \.self) { idx in
+                Capsule()
+                    .fill(Color(red: 0.98, green: 0.84, blue: 0.56).opacity(0.92))
+                    .frame(width: max(0.8, size * 0.032), height: size * 0.14)
+                    .offset(y: -size * 0.12)
+                    .rotationEffect(.degrees(Double(idx) * 45 + 12))
+            }
+
             Circle()
-                .fill(Color(red: 0.98, green: 0.88, blue: 0.58))
-                .frame(width: size * 0.22, height: size * 0.22)
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 1.0, green: 0.94, blue: 0.72),
+                            Color(red: 0.86, green: 0.42, blue: 0.52)
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: size * 0.12
+                    )
+                )
+                .frame(width: size * 0.18, height: size * 0.18)
         }
         .frame(width: size, height: size)
     }
@@ -222,8 +282,8 @@ struct SegmentedPillControl<Option: Hashable>: View {
                         .padding(.vertical, 9)
                         .background(
                             Capsule()
-                                .fill(isSelected ? Color.white : Color.clear)
-                                .shadow(color: isSelected ? Color.black.opacity(0.06) : .clear, radius: 4, x: 0, y: 1)
+                                .fill(isSelected ? AppTheme.cardBackground : Color.clear)
+                                .shadow(color: isSelected ? Color.black.opacity(0.10) : .clear, radius: 4, x: 0, y: 1)
                         )
                 }
                 .buttonStyle(.plain)

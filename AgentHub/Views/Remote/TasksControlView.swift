@@ -96,7 +96,7 @@ struct TasksControlView: View {
                     isShowingPromptsSheet = true
                 } label: {
                     Image(systemName: "text.bubble")
-                        .foregroundStyle(AppTheme.inkBlack)
+                        .foregroundStyle(AppTheme.textPrimary)
                 }
                 .accessibilityLabel("Follow-up prompts queue")
 
@@ -104,7 +104,7 @@ struct TasksControlView: View {
                     isShowingNewTaskSheet = true
                 } label: {
                     Image(systemName: "plus.circle")
-                        .foregroundStyle(AppTheme.inkBlack)
+                        .foregroundStyle(AppTheme.champagneGold)
                 }
                 .accessibilityLabel("New coding task")
             }
@@ -162,7 +162,7 @@ struct TasksControlView: View {
                 .foregroundStyle(selectedWorkspaceFilterID == nil ? .white : AppTheme.textPrimary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(selectedWorkspaceFilterID == nil ? AppTheme.inkButton : Color.white.opacity(0.92), in: Capsule())
+                .background(selectedWorkspaceFilterID == nil ? AppTheme.inkButton : AppTheme.cardBackground, in: Capsule())
 
                 ForEach(environment.workspaceStore.cloudWorkspaces) { ws in
                     let isSelected = selectedWorkspaceFilterID == ws.id
@@ -174,7 +174,7 @@ struct TasksControlView: View {
                     .foregroundStyle(isSelected ? .white : AppTheme.textPrimary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(isSelected ? AppTheme.inkButton : Color.white.opacity(0.92), in: Capsule())
+                    .background(isSelected ? AppTheme.inkButton : AppTheme.cardBackground, in: Capsule())
                 }
             }
         }
@@ -353,7 +353,7 @@ struct TasksControlView: View {
             Text(value)
                 .font(.headline.weight(.bold))
                 .monospacedDigit()
-                .foregroundStyle(AppTheme.inkBlack)
+                .foregroundStyle(AppTheme.textPrimary)
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(AppTheme.textSecondary)

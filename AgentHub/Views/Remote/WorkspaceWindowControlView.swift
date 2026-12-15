@@ -165,8 +165,8 @@ struct WorkspaceWindowControlView: View {
                         .foregroundStyle(isSelected ? .white : AppTheme.textPrimary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(isSelected ? AppTheme.inkButton : Color.white.opacity(0.92), in: Capsule())
-                        .overlay(Capsule().strokeBorder(isSelected ? AppTheme.inkButton : AppTheme.hairlineBorder, lineWidth: 1))
+                        .background(isSelected ? AppTheme.inkButton : AppTheme.cardBackground, in: Capsule())
+                        .overlay(Capsule().strokeBorder(isSelected ? AppTheme.mutedGold : AppTheme.hairlineBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -593,7 +593,7 @@ struct WorkspaceWindowControlView: View {
                             }
                         }
                         .padding(10)
-                        .background(Color.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
             }

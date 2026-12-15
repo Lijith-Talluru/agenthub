@@ -112,7 +112,7 @@ struct LiveProjectsView: View {
                     isShowingCreateProject = true
                 } label: {
                     Image(systemName: "folder.badge.plus")
-                        .foregroundStyle(AppTheme.inkBlack)
+                        .foregroundStyle(AppTheme.champagneGold)
                 }
                 .accessibilityLabel("Create new project")
             }
@@ -215,7 +215,7 @@ struct LiveProjectsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(AppTheme.hairlineBorder, lineWidth: 1)
@@ -413,12 +413,19 @@ struct LiveProjectsView: View {
                     NavigationLink {
                         WorkspaceWindowControlView(environment: environment, workspaceID: ws.id)
                     } label: {
-                        Text("Control Window")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(AppTheme.inkButton, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        HStack(spacing: 5) {
+                            Text("Control Room")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(ws.isEffectivelyLiveOpen ? AppTheme.deepIndigo : AppTheme.softWhite)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(
+                            ws.isEffectivelyLiveOpen ? AppTheme.champagneGold : AppTheme.inkButton,
+                            in: Capsule()
+                        )
                     }
                     .buttonStyle(.plain)
 

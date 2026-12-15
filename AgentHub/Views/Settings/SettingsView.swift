@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var viewModel: SettingsViewModel
-    @AppStorage("sparkflow.appearance.mode") private var appearanceModeRaw: String = SparkAppearanceMode.washiLight.rawValue
+    @AppStorage("sparkflow.appearance.mode.v2") private var appearanceModeRaw: String = SparkAppearanceMode.indigoDark.rawValue
     @State private var showResetConfirmation = false
 
     private var environment: AppEnvironment {
@@ -10,7 +10,7 @@ struct SettingsView: View {
     }
 
     private var appearanceMode: SparkAppearanceMode {
-        SparkAppearanceMode(rawValue: appearanceModeRaw) ?? .washiLight
+        SparkAppearanceMode(rawValue: appearanceModeRaw) ?? .indigoDark
     }
 
     var body: some View {

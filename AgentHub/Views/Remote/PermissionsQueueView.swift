@@ -98,8 +98,8 @@ struct PermissionsQueueView: View {
                 .foregroundStyle(selected ? .white : AppTheme.textPrimary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(selected ? AppTheme.inkButton : Color.white.opacity(0.92), in: Capsule())
-                .overlay(Capsule().strokeBorder(selected ? AppTheme.inkButton : AppTheme.hairlineBorder, lineWidth: 1))
+                .background(selected ? AppTheme.inkButton : AppTheme.cardBackground, in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? AppTheme.mutedGold : AppTheme.hairlineBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }

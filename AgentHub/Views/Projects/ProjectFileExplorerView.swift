@@ -96,7 +96,7 @@ struct ProjectFileExplorerView: View {
                     .foregroundStyle(AppTheme.textPrimary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Color.white, in: Capsule())
+                    .background(AppTheme.cardBackground, in: Capsule())
                     .overlay(Capsule().strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
                 }
             } else {
@@ -217,12 +217,12 @@ struct ProjectFileExplorerView: View {
                 } else {
                     Text(selectedFileContent ?? "")
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(AppTheme.textPrimary)
+                        .foregroundStyle(AppTheme.consoleText)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(AppTheme.hairlineBorder, lineWidth: 1))
+                        .background(AppTheme.deepIndigo, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(AppTheme.mutedGold.opacity(0.35), lineWidth: 1))
                 }
             }
             .padding(16)

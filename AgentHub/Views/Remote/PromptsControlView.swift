@@ -300,7 +300,7 @@ struct PromptsControlView: View {
                         HStack {
                             Text(message.authorLabel)
                                 .font(.caption.weight(.bold))
-                                .foregroundStyle(isUser ? AppTheme.mutedVermilion : AppTheme.inkBlack)
+                                .foregroundStyle(isUser ? AppTheme.mutedVermilion : AppTheme.champagneGold)
                             Spacer()
                             Text(message.timestamp.formatted(date: .omitted, time: .shortened))
                                 .font(.caption2)
@@ -313,7 +313,7 @@ struct PromptsControlView: View {
                     .padding(13)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
-                        isUser ? AppTheme.softBlush : Color.white.opacity(0.95),
+                        isUser ? AppTheme.softBlush : AppTheme.cardBackground,
                         in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                     )
                     .overlay(

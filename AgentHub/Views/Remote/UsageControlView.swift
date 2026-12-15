@@ -199,7 +199,7 @@ struct UsageControlView: View {
                                 Text(window.remaining)
                                     .font(.subheadline.weight(.bold))
                                     .monospacedDigit()
-                                    .foregroundStyle(AppTheme.inkBlack)
+                                    .foregroundStyle(AppTheme.textPrimary)
                                 if let pctUsed {
                                     Text("(\(Int(pctUsed.rounded()))% used)")
                                         .font(.caption2)
@@ -462,7 +462,7 @@ struct UsageControlView: View {
             Text(value)
                 .font(.headline.weight(.bold))
                 .monospacedDigit()
-                .foregroundStyle(AppTheme.inkBlack)
+                .foregroundStyle(AppTheme.textPrimary)
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(AppTheme.textSecondary)

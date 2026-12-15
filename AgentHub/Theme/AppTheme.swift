@@ -45,42 +45,42 @@ enum AppTheme {
     // MARK: - Japanese Sakura Edition Exact Tokens
     static let warmIvory = Color(red: 0.980, green: 0.953, blue: 0.918)        // #FAF3EA Warm Washi Ivory
     static let sakuraPink = Color(red: 0.922, green: 0.651, blue: 0.694)       // #EBA6B1 Sakura Pink
-    static let deepIndigo = Color(red: 0.125, green: 0.141, blue: 0.227)       // #20243A Deep Japanese Indigo
-    static let nightIndigoSurface = Color(red: 0.098, green: 0.110, blue: 0.180) // #191C2E
-    static let nightIndigoCard = Color(red: 0.141, green: 0.157, blue: 0.251)  // #242840
+    static let deepIndigo = Color(red: 0.114, green: 0.125, blue: 0.208)       // #1D2035 Deep Midnight Indigo
+    static let nightIndigoSurface = Color(red: 0.075, green: 0.082, blue: 0.145) // #131525 Deep Midnight Navy
+    static let nightIndigoCard = Color(red: 0.153, green: 0.165, blue: 0.263)  // #272A43 Translucent Indigo Glass
     static let softBlush = adaptive(
         light: (0.973, 0.902, 0.898, 1.0),                                     // #F8E6E5
-        dark: (0.255, 0.188, 0.235, 1.0)
+        dark: (0.255, 0.188, 0.243, 1.0)
     )
     static let fujiBlue = Color(red: 0.663, green: 0.773, blue: 0.867)         // #A9C5DD Fuji Blue
     static let vermilionRed = Color(red: 0.784, green: 0.361, blue: 0.333)     // #C85C55 Vermilion Red
     static let mutedVermilion = vermilionRed
     static let inkBlack = Color(red: 0.145, green: 0.145, blue: 0.145)         // #252525 Ink Black
     static let softWhite = Color(red: 1.000, green: 0.992, blue: 0.988)        // #FFFDFC Soft White
-    static let sakuraSuccess = Color(red: 0.302, green: 0.643, blue: 0.467)    // #4DA477
+    static let sakuraSuccess = Color(red: 0.220, green: 0.761, blue: 0.478)    // #38C27A Vivid Green Pill
     static let sakuraAmber = Color(red: 0.788, green: 0.643, blue: 0.361)      // #C9A45C Muted Gold / Amber
     static let warmBrown = Color(red: 0.431, green: 0.290, blue: 0.208)        // #6E4A35
-    static let mutedGold = Color(red: 0.788, green: 0.643, blue: 0.361)        // #C9A45C Muted Gold
+    static let mutedGold = Color(red: 0.827, green: 0.686, blue: 0.427)        // #D3AF6D Luminous Muted Gold
     static let softGold = mutedGold
     static let subtleGold = mutedGold
-    static let champagneGold = Color(red: 0.953, green: 0.875, blue: 0.737)    // #F3DFBC
+    static let champagneGold = Color(red: 0.945, green: 0.855, blue: 0.690)    // #F1DAB0 Warm Champagne Gold
 
     // MARK: - Japanese Minimalist Surfaces
     static let canvasBackground = adaptive(
         light: (0.980, 0.953, 0.918, 1.0), // #FAF3EA Warm Washi Ivory
-        dark: (0.094, 0.106, 0.173, 1.0)   // #181B2C Deep Night Indigo
+        dark: (0.075, 0.082, 0.145, 1.0)   // #131525 Deep Midnight Navy
     )
     static let cardBackground = adaptive(
         light: (1.000, 0.992, 0.988, 0.92), // #FFFDFC Soft White Washi
-        dark: (0.145, 0.161, 0.251, 0.92)   // #252940 Indigo Glass
+        dark: (0.145, 0.157, 0.247, 0.82)   // #25283F Dark Indigo Translucent Glass
     )
     static let subtleSurface = adaptive(
         light: (0.961, 0.929, 0.894, 1.0), // #F5EDE4
-        dark: (0.184, 0.204, 0.310, 1.0)   // #2F344F
+        dark: (0.192, 0.208, 0.314, 0.88)   // #313550
     )
     static let hairlineBorder = adaptive(
         light: (0.910, 0.855, 0.808, 0.85), // #E8DACD
-        dark: (0.314, 0.337, 0.478, 0.65)
+        dark: (0.635, 0.545, 0.565, 0.32)   // Subtle pink-gold glass edge
     )
 
     // MARK: - Typography Ink
