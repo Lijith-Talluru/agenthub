@@ -5,6 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { DatabaseSync } from "node:sqlite";
 import { detectFrameworkAndCommands } from "./project-inspector.mjs";
 import { parseAgyUsageLines, resolveAgyBinary } from "./providers/antigravity-cli-provider.mjs";
 
@@ -121,6 +122,139 @@ export function computeStableWindowId({ workerName = "", workspacePath = "", bac
     .update(`${String(workerName || "").trim().toLowerCase()}::${normalizedPath}`)
     .digest("hex");
   return `win_${digest.slice(0, 12)}`;
+}
+
+function isPidAlive(pid) {
+  if (!pid || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+export function readAntigravityPresenceLocks(antigravityHome = path.join(os.homedir(), ".gemini", "antigravity"), { checkPid = true } = {}) {
+  const presenceDir = path.join(antigravityHome, "presence");
+  const activeIds = new Set();
+  try {
+    if (!fs.existsSync(presenceDir)) return activeIds;
+    for (const entry of fs.readdirSync(presenceDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".lock")) continue;
+      const cid = entry.name.slice(0, -".lock".length).trim();
+      if (!cid) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(presenceDir, entry.name), "utf8"));
+        const pid = Number(parsed?.pid || 0);
+        if (!checkPid || pid === 0 || isPidAlive(pid)) {
+          activeIds.add(cid);
+        }
+      } catch {
+        // ignore transient or unreadable lock file
+      }
+    }
+  } catch {
+    // ignore missing presence directory
+  }
+  return activeIds;
+}
+
+function readTranscriptTailSnippet(homeDir, conversationId) {
+  const tpath = path.join(homeDir, "brain", conversationId, ".system_generated", "logs", "transcript.jsonl");
+  try {
+    if (!fs.existsSync(tpath)) return null;
+    const lines = fs.readFileSync(tpath, "utf8").split(/\r?\n/).filter(Boolean).slice(-10).reverse();
+    for (const raw of lines) {
+      try {
+        const step = JSON.parse(raw);
+        if (typeof step?.content === "string" && step.content.trim()) {
+          const text = step.content.trim().replace(/\s+/g, " ");
+          if (!text.startsWith("Created At:") && !text.startsWith("The following is a <SYSTEM_MESSAGE>")) {
+            return text.slice(0, 180);
+          }
+        }
+        if (Array.isArray(step?.tool_calls) && step.tool_calls.length > 0) {
+          const names = step.tool_calls.map((tc) => String(tc?.name || "tool"));
+          return `Running tool: ${names.join(", ")}`;
+        }
+      } catch {
+        // skip partial line
+      }
+    }
+  } catch {
+    // ignore unreadable transcript
+  }
+  return null;
+}
+
+export function discoverLiveAntigravitySessions({
+  antigravityHome = path.join(os.homedir(), ".gemini", "antigravity"),
+  antigravityCliHome = path.join(os.homedir(), ".gemini", "antigravity-cli"),
+  checkPid = true,
+} = {}) {
+  const presenceIds = readAntigravityPresenceLocks(antigravityHome, { checkPid });
+  const sessionsByWorkspace = new Map(); // lowerPath -> [{ conversation_id, title, status, adapter_type, step_count, snippet }]
+  const seenCids = new Set();
+
+  for (const [homeDir, adapterType] of [
+    [antigravityHome, "ide"],
+    [antigravityCliHome, "cli"],
+  ]) {
+    const dbPath = path.join(homeDir, "conversation_summaries.db");
+    if (!fs.existsSync(dbPath)) continue;
+    let db = null;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const cols = new Set(db.prepare("PRAGMA table_info(conversation_summaries)").all().map((r) => String(r.name)));
+      const idleExpr = cols.has("not_fully_idle") ? "COALESCE(not_fully_idle, 0)" : "0";
+      const stepExpr = cols.has("step_count") ? "COALESCE(step_count, 0)" : "0";
+      const rows = db
+        .prepare(
+          `SELECT conversation_id, COALESCE(title, '') AS title, COALESCE(workspace_uris, '') AS workspace_uris, COALESCE(status, '') AS status, ${idleExpr} AS not_idle, ${stepExpr} AS steps FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 50`,
+        )
+        .all();
+
+      for (const r of rows) {
+        const cid = String(r.conversation_id || "").trim();
+        if (!cid || seenCids.has(cid)) continue;
+        const statusVal = String(r.status ?? "");
+        const isRunning = statusVal === "CASCADE_RUN_STATUS_RUNNING" || Number(r.not_idle || 0) === 1;
+        if (!isRunning && !presenceIds.has(cid)) continue;
+
+        let uris = [];
+        try {
+          const parsed = JSON.parse(String(r.workspace_uris || "[]"));
+          if (Array.isArray(parsed)) uris = parsed;
+        } catch {
+          uris = [];
+        }
+        seenCids.add(cid);
+        const snippet = readTranscriptTailSnippet(homeDir, cid);
+        for (const uri of uris) {
+          if (typeof uri !== "string") continue;
+          const wsPath = decodeFolderUriToPath(uri);
+          if (!wsPath || !fs.existsSync(wsPath)) continue;
+          const key = path.resolve(wsPath).toLowerCase();
+          const list = sessionsByWorkspace.get(key) || [];
+          list.push({
+            conversation_id: cid,
+            title: String(r.title || "").trim() || `Session ${cid.slice(0, 8)}`,
+            status: isRunning ? "running" : "active",
+            adapter_type: adapterType,
+            step_count: Number(r.steps || 0),
+            snippet,
+          });
+          sessionsByWorkspace.set(key, list);
+        }
+      }
+    } catch {
+      // ignore transient sqlite read error
+    } finally {
+      try { db?.close(); } catch { /* ignore */ }
+    }
+  }
+
+  return sessionsByWorkspace;
 }
 
 async function queryRunningAntigravityWindows() {
@@ -392,6 +526,7 @@ export async function discoverLocalWorkspaces(
     ideState = null,
     activeTaskPaths = [],
     activeSessionsByWorkspace = new Map(),
+    liveConversationSessions = null,
     workerName = "",
   } = {},
 ) {
@@ -400,6 +535,7 @@ export async function discoverLocalWorkspaces(
   const signalEditorFile = readVerifiedActiveEditorFile(dataDir);
   const activeTaskSet = new Set(activeTaskPaths.map((p) => path.resolve(p).toLowerCase()));
   const openMap = ideState?.openFolders || new Map();
+  const liveConvMap = liveConversationSessions instanceof Map ? liveConversationSessions : new Map();
 
   const registerPath = async (candidatePath) => {
     const candidate = path.resolve(candidatePath);
@@ -407,14 +543,38 @@ export async function discoverLocalWorkspaces(
     if (seenPaths.has(key) || !fs.existsSync(candidate)) return;
     seenPaths.add(key);
     const ideEntry = openMap.get(key);
-    const sessionIds = activeSessionsByWorkspace.get(key) || [];
-    const acpActive = activeTaskSet.has(key) || sessionIds.length > 0;
-    const isLiveOpen = Boolean(ideEntry || acpActive);
-    const liveSource = acpActive ? "antigravity_acp" : (ideEntry ? "antigravity_ide" : null);
+    const acpSessionIds = activeSessionsByWorkspace.get(key) || [];
+    const ideConvSessions = liveConvMap.get(key) || [];
+    const combinedSessionIds = Array.from(
+      new Set([
+        ...acpSessionIds,
+        ...ideConvSessions.map((s) => (s.title ? `${s.conversation_id.slice(0, 8)} · ${s.title}` : s.conversation_id.slice(0, 8))),
+      ]),
+    );
+    const acpActive = activeTaskSet.has(key) || acpSessionIds.length > 0;
+    const convLive = ideConvSessions.length > 0;
+    const isLiveOpen = Boolean(ideEntry || acpActive || convLive);
+    const liveSource = acpActive
+      ? "antigravity_acp"
+      : ideEntry
+        ? "antigravity_ide"
+        : convLive
+          ? "antigravity_live_session"
+          : null;
     const editorFile = ideEntry?.activeTab || signalEditorFile;
 
+    const convEvents = ideConvSessions
+      .filter((s) => s.snippet)
+      .map((s) => ({
+        file_path: `${s.title}: ${s.snippet}`,
+        action: s.status || "active",
+        source: `antigravity_${s.adapter_type || "ide"}`,
+        at: new Date().toISOString(),
+      }));
+    const mergedRecentEvents = [...(recentEventsByWorkspace.get(key) || []), ...convEvents].slice(0, 25);
+
     const info = await inspectSingleWorkspace(candidate, {
-      recentEvents: recentEventsByWorkspace.get(key) || [],
+      recentEvents: mergedRecentEvents,
       activeEditorFile: editorFile,
       isLiveOpen,
       isFocusedWindow: Boolean(ideEntry?.focused || (acpActive && !ideEntry)),
@@ -422,18 +582,21 @@ export async function discoverLocalWorkspaces(
       windowId: ideEntry?.windowId || computeStableWindowId({ workerName, workspacePath: candidate }),
       processId: ideEntry?.pid ?? null,
       osWindowHandle: ideEntry?.hwnd ?? null,
-      activeSessionIds: sessionIds,
+      activeSessionIds: combinedSessionIds,
       workerName,
     });
     discovered.push(info);
   };
 
-  // 1. Register every currently open Antigravity IDE window or active ACP workspace first
+  // 1. Register every currently open Antigravity IDE window, active ACP workspace, or live conversation workspace first
   for (const ideWin of openMap.values()) {
     await registerPath(ideWin.path);
   }
   for (const activeP of activeTaskPaths) {
     await registerPath(activeP);
+  }
+  for (const convKey of liveConvMap.keys()) {
+    await registerPath(convKey);
   }
 
   // 2. Discover saved local projects across configured roots

@@ -15,11 +15,13 @@ import { AntigravitySDKProvider } from "../src/providers/antigravity-sdk-provide
 import { AntigravityACPProvider, extractAcpFileActivity } from "../src/providers/antigravity-acp-provider.mjs";
 import {
   computeStableWindowId,
+  discoverLiveAntigravitySessions,
   discoverLocalWorkspaces,
   inspectAntigravityIdeState,
   parseIdeWindowTitle,
   readVerifiedActiveEditorFile,
 } from "../src/local-workspace-monitor.mjs";
+import { DatabaseSync } from "node:sqlite";
 import {
   AntigravityCLIProvider,
   buildSanitizedAgyEnv,
@@ -1898,6 +1900,47 @@ test("multi-window discovery, close/reopen lifecycle, and isolated concurrent AC
     );
     assert.equal(w.permissionBroker.consumeDecision("perm-a")?.decision, "ACCEPTED");
     assert.equal(w.permissionBroker.consumeDecision("perm-b")?.decision, "REJECTED");
+
+    // 6. Live Antigravity conversation_summaries.db + presence.lock + transcript snippet discovery
+    const agHome = path.join(tmpRoot, ".gemini", "antigravity");
+    const cidLive = "5de6da33-1111-2222-3333-444444444444";
+    await fs.mkdir(path.join(agHome, "presence"), { recursive: true });
+    await fs.mkdir(path.join(agHome, "brain", cidLive, ".system_generated", "logs"), { recursive: true });
+    await fs.writeFile(
+      path.join(agHome, "presence", `${cidLive}.lock`),
+      JSON.stringify({ pid: process.pid }),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(agHome, "brain", cidLive, ".system_generated", "logs", "transcript.jsonl"),
+      JSON.stringify({ tool_calls: [{ name: "replace_file_content" }] }) + "\n",
+      "utf8",
+    );
+    const db = new DatabaseSync(path.join(agHome, "conversation_summaries.db"));
+    db.exec(`CREATE TABLE conversation_summaries (
+      conversation_id TEXT PRIMARY KEY,
+      title TEXT,
+      workspace_uris TEXT,
+      status TEXT,
+      not_fully_idle INTEGER,
+      step_count INTEGER,
+      last_modified_time TEXT
+    )`);
+    db.prepare(
+      "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(cidLive, "Live Multi-Window Session", JSON.stringify([uriA]), "CASCADE_RUN_STATUS_RUNNING", 1, 7, "2026-12-15T07:00:00Z");
+    db.close();
+
+    const liveSessions = discoverLiveAntigravitySessions({ antigravityHome: agHome, antigravityCliHome: path.join(tmpRoot, ".none") });
+    const withConv = await discoverLocalWorkspaces([tmpRoot], {
+      dataDir: tmpRoot,
+      ideState: ideBothOpen,
+      liveConversationSessions: liveSessions,
+      workerName: "win-test",
+    });
+    const recWithConv = withConv.find((x) => x.name === "proj-a");
+    assert.ok(recWithConv.active_session_ids.some((s) => s.includes("Live Multi-Window Session")));
+    assert.ok(recWithConv.recent_file_events.some((e) => e.file_path.includes("Running tool: replace_file_content")));
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }

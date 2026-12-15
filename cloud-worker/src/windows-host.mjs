@@ -9,6 +9,7 @@ import { parseAgyLoginStatus, resolveAgyBinary } from "./providers/antigravity-c
 import {
   collectAgyCliVersion,
   collectAgyUsageTelemetry,
+  discoverLiveAntigravitySessions,
   discoverLocalWorkspaces,
   inspectAntigravityIdeState,
   resolveDiscoveryRoots,
@@ -239,6 +240,7 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
     }
     const workerDisplayName = process.env.AGENTHUB_WORKER_NAME || `win-${os.hostname()}`;
     const ideState = skipAuthCheck ? null : await inspectAntigravityIdeState({ workerName: workerDisplayName }).catch(() => null);
+    const liveConversationSessions = skipAuthCheck ? new Map() : discoverLiveAntigravitySessions();
     const activeTaskPaths = [];
     const activeSessionsByWorkspace = new Map();
     for (const entry of worker.activeSessionRegistry?.values?.() || []) {
@@ -259,6 +261,7 @@ export async function startWindowsHost({ skipTunnel = false, skipAuthCheck = fal
       ideState,
       activeTaskPaths,
       activeSessionsByWorkspace,
+      liveConversationSessions,
       workerName: workerDisplayName,
     }).catch(() => []);
     watcher.syncWatchedPaths(workspaces.map((w) => w.workspace_path));

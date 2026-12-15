@@ -637,6 +637,19 @@ struct HomeRemoteView: View {
                                 .foregroundStyle(AppTheme.fujiBlue)
                                 .lineLimit(1)
                         }
+                        if !targetLive.sessionIdentifiers.isEmpty {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Open Antigravity Tabs (\(targetLive.sessionIdentifiers.count))")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                ForEach(targetLive.sessionIdentifiers.prefix(3), id: \.self) { tabLabel in
+                                    Text("• \(tabLabel)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(AppTheme.fujiBlue)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
                         NavigationLink {
                             WorkspaceWindowControlView(environment: environment, workspaceID: targetLive.id)
                         } label: {

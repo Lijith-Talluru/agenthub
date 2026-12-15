@@ -226,10 +226,22 @@ struct WorkspaceWindowControlView: View {
                 }
 
                 if !allSessions.isEmpty {
-                    Text("ACP Sessions: \(allSessions.map { String($0.prefix(10)) }.joined(separator: ", "))")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(AppTheme.fujiBlue)
-                        .lineLimit(2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Opened Antigravity Tabs (\(allSessions.count))")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        ForEach(allSessions.prefix(4), id: \.self) { sessionLabel in
+                            HStack(spacing: 6) {
+                                Image(systemName: "bubble.left.and.text.bubble.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.fujiBlue)
+                                Text(sessionLabel.contains(" · ") ? sessionLabel : String(sessionLabel.prefix(12)))
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(AppTheme.fujiBlue)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
                 }
             }
         }

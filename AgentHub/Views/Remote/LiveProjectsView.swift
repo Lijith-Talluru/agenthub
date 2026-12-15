@@ -328,7 +328,7 @@ struct LiveProjectsView: View {
                         Image(systemName: "doc.plaintext")
                             .font(.caption2)
                             .foregroundStyle(AppTheme.fujiBlue)
-                        Text("Active Tab: \(activeEditor)")
+                        Text("Active Editor Tab: \(activeEditor)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(AppTheme.textPrimary)
                             .lineLimit(1)
@@ -345,6 +345,28 @@ struct LiveProjectsView: View {
                             .font(.caption2.monospaced())
                             .foregroundStyle(AppTheme.textPrimary)
                             .lineLimit(1)
+                    }
+                    .padding(7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
+                if !ws.sessionIdentifiers.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Open Antigravity Tabs (\(ws.sessionIdentifiers.count))")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        ForEach(ws.sessionIdentifiers.prefix(3), id: \.self) { tabLabel in
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(AppTheme.sakuraPink)
+                                Text(tabLabel)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(AppTheme.fujiBlue)
+                                    .lineLimit(1)
+                            }
+                        }
                     }
                     .padding(7)
                     .frame(maxWidth: .infinity, alignment: .leading)
