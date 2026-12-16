@@ -138,22 +138,28 @@ export function applyWindowsHostDefaults(env = process.env) {
 }
 
 export function verifyAgyAuthStatus(agyBinary = resolveAgyBinary(process.env.AGY_CLI_BINARY || process.env.AGY_BIN)) {
-  try {
-    const out = execFileSync(agyBinary, ["login", "--status"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 15000,
-    });
-    const parsed = parseAgyLoginStatus(out);
-    return { authenticated: parsed.signedIn !== false, details: out.trim(), identity: parsed.identity || null };
-  } catch (error) {
-    const stdout = String(error?.stdout || "").trim();
-    const stderr = String(error?.stderr || "").trim();
-    return {
-      authenticated: false,
-      identity: null,
-      details: stderr || stdout || (error instanceof Error ? error.message : String(error)),
-    };
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const out = execFileSync(agyBinary, ["login", "--status"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 45000,
+      });
+      const parsed = parseAgyLoginStatus(out);
+      return { authenticated: parsed.signedIn !== false, details: out.trim(), identity: parsed.identity || null };
+    } catch (error) {
+      const isTimeout = error?.code === "ETIMEDOUT" || /ETIMEDOUT/i.test(String(error?.message || ""));
+      if (isTimeout && attempt < 2) {
+        continue;
+      }
+      const stdout = String(error?.stdout || "").trim();
+      const stderr = String(error?.stderr || "").trim();
+      return {
+        authenticated: false,
+        identity: null,
+        details: stderr || stdout || (error instanceof Error ? error.message : String(error)),
+      };
+    }
   }
 }
 
