@@ -183,7 +183,7 @@ struct HomeRemoteView: View {
             if selectedWorkspaceID == nil {
                 selectedWorkspaceID = environment.selectedWorkspaceID
             }
-            await environment.reloadActiveWorkspaceData()
+            await environment.reloadIfStale(minInterval: 8)
         }
     }
 
@@ -504,38 +504,7 @@ struct HomeRemoteView: View {
             environment.selectedWorkspaceID = ws.id
             controlRoomTargetID = ws.id
         } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(cardInkBase)
-
-                Image("ProjectCardSceneryBg")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(height: 92)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .opacity(0.76)
-                    .mask(
-                        LinearGradient(
-                            colors: [.white.opacity(0.18), .white.opacity(0.65), .white],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                cardInkBase.opacity(0.92),
-                                cardInkBase.opacity(0.62),
-                                Color.clear
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-
-                HStack(spacing: 12) {
+            HStack(spacing: 12) {
                     ZStack(alignment: .topTrailing) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -614,8 +583,35 @@ struct HomeRemoteView: View {
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 12)
-            }
-            .frame(minHeight: 92)
+                .frame(minHeight: 92)
+                .background {
+                    ZStack {
+                        cardInkBase
+
+                        Image("ProjectCardSceneryBg")
+                            .resizable()
+                            .scaledToFill()
+                            .opacity(0.76)
+                            .mask(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.18), .white.opacity(0.65), .white],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+
+                        LinearGradient(
+                            colors: [
+                                cardInkBase.opacity(0.92),
+                                cardInkBase.opacity(0.62),
+                                Color.clear
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(
@@ -648,33 +644,7 @@ struct HomeRemoteView: View {
                 isShowingCreateProject = true
             }
         } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [AppTheme.deepIndigo, AppTheme.nightIndigoSurface],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-
-                Image("ControlRoomIndigoBg")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(height: 122)
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .opacity(0.88)
-
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [AppTheme.deepIndigo.opacity(0.82), AppTheme.deepIndigo.opacity(0.30), Color.clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-
-                HStack(spacing: 14) {
+            HStack(spacing: 14) {
                     ControlRoomSakuraHalo(size: 74)
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -718,8 +688,28 @@ struct HomeRemoteView: View {
                 }
                 .padding(.horizontal, 15)
                 .padding(.vertical, 14)
-            }
-            .frame(minHeight: 122)
+                .frame(minHeight: 122)
+                .background {
+                    ZStack {
+                        LinearGradient(
+                            colors: [AppTheme.deepIndigo, AppTheme.nightIndigoSurface],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+
+                        Image("ControlRoomIndigoBg")
+                            .resizable()
+                            .scaledToFill()
+                            .opacity(0.88)
+
+                        LinearGradient(
+                            colors: [AppTheme.deepIndigo.opacity(0.82), AppTheme.deepIndigo.opacity(0.30), Color.clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(

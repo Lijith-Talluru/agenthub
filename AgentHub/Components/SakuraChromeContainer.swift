@@ -233,7 +233,6 @@ struct DriftingSakuraPetalsView: View {
                 }
             }
         }
-        .drawingGroup(opaque: false)
         .allowsHitTesting(false)
     }
 }
@@ -282,7 +281,6 @@ struct SakuraTopLandscape: View {
         }
         .frame(height: height)
         .clipped()
-        .drawingGroup(opaque: false)
         .allowsHitTesting(false)
     }
 }

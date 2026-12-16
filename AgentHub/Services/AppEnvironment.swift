@@ -300,6 +300,13 @@ final class AppEnvironment {
     var isBottomDockHidden: Bool { !hiddenDockScreens.isEmpty }
     var activeDeepLink: AgentHubDeepLink? = nil
 
+    private var lastWorkspaceReloadAt: Date?
+    private var realtimeControlDebounce: Task<Void, Never>?
+    private var realtimeNotifDebounce: Task<Void, Never>?
+    private var realtimeAccountDebounce: Task<Void, Never>?
+    private var realtimeWorkspaceDebounce: Task<Void, Never>?
+    private var realtimeTaskDebounce: Task<Void, Never>?
+
     var isLiveSupabaseActive: Bool {
         settings.isSupabaseConfigured && supabaseClient.currentSession != nil
     }
@@ -389,8 +396,16 @@ final class AppEnvironment {
         await connectRealtime()
     }
 
+    func reloadIfStale(minInterval: TimeInterval = 8) async {
+        if let lastWorkspaceReloadAt, Date().timeIntervalSince(lastWorkspaceReloadAt) < minInterval {
+            return
+        }
+        await reloadActiveWorkspaceData()
+    }
+
     func reloadActiveWorkspaceData() async {
         guard isLiveSupabaseActive, let profileID = workspaceStore.activeProfile?.id else { return }
+        lastWorkspaceReloadAt = Date()
         async let accountsRefresh: Void = workspaceStore.loadAccountsForActiveProfile()
         async let reposFetch: [RepositoryProject]? = try? repositoryService.fetchRepositories()
         async let tasksFetch: [AgentTask]? = try? taskService.fetchTasks()
@@ -414,28 +429,52 @@ final class AppEnvironment {
         }
         await realtimeSubscriber.connect(client: supabaseClient) { [weak self] table in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                let profileID = self.workspaceStore.activeProfile?.id
-                switch table {
-                case "permission_requests", "prompt_queue":
-                    await self.remoteControlStore.refresh(profileID: profileID)
-                case "notifications":
-                    await self.notificationStore.refreshFromSupabase(
-                        client: self.supabaseClient,
-                        profileID: profileID
-                    )
-                case "antigravity_accounts", "cloud_workers":
-                    await self.workspaceStore.loadAccountsForActiveProfile()
-                    self.aiUsageStore.syncWorkerUsage(from: self.workspaceStore.allWorkers)
-                case "cloud_workspaces", "local_clone_requests", "companion_sync_events":
-                    await self.workspaceStore.loadCompanionStateForActiveProfile()
-                default:
-                    _ = try? await self.taskService.fetchTasks()
-                    await self.remoteControlStore.refresh(profileID: profileID)
-                    await self.aiUsageStore.refreshFromSupabase(client: self.supabaseClient, profileID: profileID)
-                    if let navID = self.selectedTaskIDForNavigation ?? self.taskService.tasks.first?.id {
-                        _ = try? await self.taskService.fetchTask(id: navID)
-                    }
+                self?.scheduleDebouncedRealtimeRefresh(for: table)
+            }
+        }
+    }
+
+    private func scheduleDebouncedRealtimeRefresh(for table: String) {
+        let profileID = workspaceStore.activeProfile?.id
+        switch table {
+        case "permission_requests", "prompt_queue":
+            realtimeControlDebounce?.cancel()
+            realtimeControlDebounce = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard let self, !Task.isCancelled else { return }
+                await self.remoteControlStore.refresh(profileID: profileID)
+            }
+        case "notifications":
+            realtimeNotifDebounce?.cancel()
+            realtimeNotifDebounce = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(450))
+                guard let self, !Task.isCancelled else { return }
+                await self.notificationStore.refreshFromSupabase(client: self.supabaseClient, profileID: profileID)
+            }
+        case "antigravity_accounts", "cloud_workers":
+            realtimeAccountDebounce?.cancel()
+            realtimeAccountDebounce = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(650))
+                guard let self, !Task.isCancelled else { return }
+                await self.workspaceStore.loadAccountsForActiveProfile()
+                self.aiUsageStore.syncWorkerUsage(from: self.workspaceStore.allWorkers)
+            }
+        case "cloud_workspaces", "local_clone_requests", "companion_sync_events":
+            realtimeWorkspaceDebounce?.cancel()
+            realtimeWorkspaceDebounce = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(750))
+                guard let self, !Task.isCancelled else { return }
+                await self.workspaceStore.loadCompanionStateForActiveProfile()
+            }
+        default:
+            realtimeTaskDebounce?.cancel()
+            realtimeTaskDebounce = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(550))
+                guard let self, !Task.isCancelled else { return }
+                _ = try? await self.taskService.fetchTasks()
+                await self.remoteControlStore.refresh(profileID: profileID)
+                if let navID = self.selectedTaskIDForNavigation ?? self.taskService.tasks.first?.id {
+                    _ = try? await self.taskService.fetchTask(id: navID)
                 }
             }
         }

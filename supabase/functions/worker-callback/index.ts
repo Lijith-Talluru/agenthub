@@ -586,6 +586,18 @@ Deno.serve(async (req: Request) => {
     const permProjectName = pr.project_name ? String(pr.project_name) : task.repository_name;
     const permSessionId = pr.acp_session_id ? String(pr.acp_session_id) : eventSessionId;
 
+    // Expire any older un-decided PENDING rows on this task (for example from a restarted ACP process)
+    // so the user never sees ghost duplicate approval cards blocking the live permission request.
+    await supabase
+      .from("permission_requests")
+      .update({
+        status: "EXPIRED",
+        decision_note: "Superseded by a newer Antigravity ACP permission request.",
+        decided_at: new Date().toISOString(),
+      })
+      .eq("task_id", taskId)
+      .eq("status", "PENDING");
+
     const { data: insertedPerm, error: permInsErr } = await supabase
       .from("permission_requests")
       .insert({

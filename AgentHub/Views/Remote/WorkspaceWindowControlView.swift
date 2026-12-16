@@ -7,9 +7,6 @@ struct WorkspaceWindowControlView: View {
     @State private var activeWorkspaceID: UUID
     @State private var selectedSessionTaskID: UUID?
     @State private var startNewSessionMode = false
-    @State private var promptDraft: String = ""
-    @State private var speechService = SpeechPromptService()
-    @State private var isSubmitting = false
     @State private var feedbackMessage: String?
     @State private var errorMessage: String?
     @State private var detailTaskID: UUID?
@@ -131,7 +128,10 @@ struct WorkspaceWindowControlView: View {
         }
         .task {
             environment.selectedWorkspaceID = activeWorkspaceID
-            await refreshWindowContext()
+            await environment.reloadIfStale(minInterval: 8)
+            if let activeID = selectedSessionTask?.id {
+                _ = try? await environment.taskService.fetchTask(id: activeID)
+            }
         }
         .onAppear {
             environment.hiddenDockScreens.insert("WorkspaceWindowControlView")
@@ -143,7 +143,6 @@ struct WorkspaceWindowControlView: View {
             environment.selectedWorkspaceID = newID
             selectedSessionTaskID = nil
             startNewSessionMode = false
-            promptDraft = ""
             feedbackMessage = nil
             errorMessage = nil
             Task { await refreshWindowContext() }
@@ -182,26 +181,7 @@ struct WorkspaceWindowControlView: View {
 
     private func windowIdentityCard(_ ws: CloudWorkspaceRecord) -> some View {
         let allSessions = Array(Set(ws.sessionIdentifiers + windowTasks.compactMap(\.antigravitySessionID))).sorted()
-        return ZStack {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(AppTheme.deepIndigo)
-
-            Image("ControlRoomIndigoBg")
-                .resizable()
-                .scaledToFill()
-                .opacity(0.45)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [AppTheme.deepIndigo.opacity(0.92), AppTheme.deepIndigo.opacity(0.65)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-
-            VStack(alignment: .leading, spacing: 9) {
+        return VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .top, spacing: 10) {
                     ControlRoomSakuraHalo(size: 46)
 
@@ -275,7 +255,23 @@ struct WorkspaceWindowControlView: View {
                 }
             }
             .padding(16)
-        }
+            .background {
+                ZStack {
+                    AppTheme.deepIndigo
+
+                    Image("ControlRoomIndigoBg")
+                        .resizable()
+                        .scaledToFill()
+                        .opacity(0.45)
+
+                    LinearGradient(
+                        colors: [AppTheme.deepIndigo.opacity(0.92), AppTheme.deepIndigo.opacity(0.65)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            }
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(AppTheme.mutedGold.opacity(0.68), lineWidth: 1.1)
@@ -372,110 +368,21 @@ struct WorkspaceWindowControlView: View {
     }
 
     private func sessionAndPromptCard(_ ws: CloudWorkspaceRecord) -> some View {
-        SectionCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Window-Scoped Prompt")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Spacer()
-                    Menu {
-                        Button("New ACP Session") {
-                            startNewSessionMode = true
-                            selectedSessionTaskID = nil
-                        }
-                        if !windowTasks.isEmpty {
-                            Section("Existing Sessions in \(ws.displayName)") {
-                                ForEach(windowTasks) { task in
-                                    Button("#\(task.displayNumber) · \(task.antigravitySessionID.map { String($0.prefix(8)) } ?? "ACP") — \(task.title)") {
-                                        startNewSessionMode = false
-                                        selectedSessionTaskID = task.id
-                                        Task { _ = try? await environment.taskService.fetchTask(id: task.id) }
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(selectedSessionTask.map { "Session #\($0.displayNumber)" } ?? "New Session")
-                                .font(.caption.weight(.semibold))
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption2)
-                        }
-                        .foregroundStyle(AppTheme.mutedVermilion)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(AppTheme.softBlush, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Text("Routed strictly to \(ws.displayName) (\(ws.shortWindowID))\(selectedSessionTask?.antigravitySessionID.map { " · ACP \(String($0.prefix(8)))" } ?? "")")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(AppTheme.textMuted)
-
-                TextField("Send instruction strictly to \(ws.displayName)…", text: $promptDraft, axis: .vertical)
-                    .lineLimit(3...6)
-                    .font(.subheadline)
-                    .padding(11)
-                    .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-
-                HStack(spacing: 10) {
-                    Button {
-                        Task {
-                            await speechService.toggleRecording { txt in
-                                promptDraft = txt
-                            }
-                        }
-                    } label: {
-                        Label(speechService.isRecording ? "Stop" : "Voice", systemImage: speechService.isRecording ? "stop.circle.fill" : "mic.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(speechService.isRecording ? AppTheme.mutedVermilion : AppTheme.textPrimary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
-                            .background(AppTheme.subtleSurface, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    InkPillButton(
-                        title: isSubmitting ? "Routing…" : (selectedSessionTask != nil ? "Send to Selected Session" : "Start Session in Window"),
-                        trailingSymbol: "arrow.up.circle.fill",
-                        isDisabled: promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting
-                    ) {
-                        Task { await submitWindowPrompt(ws) }
-                    }
-                }
-
-                if !scopedPromptQueue.isEmpty {
-                    Divider()
-                    Text("Session Prompt Queue (\(scopedPromptQueue.count))")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AppTheme.textSecondary)
-                    ForEach(scopedPromptQueue.prefix(5)) { item in
-                        HStack {
-                            Text("#\(item.position)")
-                                .font(.caption2.monospaced().weight(.bold))
-                                .foregroundStyle(AppTheme.textMuted)
-                            Text(item.promptText)
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textPrimary)
-                                .lineLimit(2)
-                            Spacer()
-                            Text(item.status.displayLabel)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(AppTheme.fujiBlue)
-                            if item.status == .queued {
-                                Button("Cancel") {
-                                    Task { try? await environment.remoteControlStore.cancelQueuedPrompt(id: item.id) }
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(AppTheme.mutedVermilion)
-                            }
-                        }
-                    }
-                }
+        WindowPromptComposerCard(
+            environment: environment,
+            workspace: ws,
+            windowTasks: windowTasks,
+            selectedSessionTask: selectedSessionTask,
+            selectedSessionTaskID: $selectedSessionTaskID,
+            startNewSessionMode: $startNewSessionMode,
+            scopedPromptQueue: scopedPromptQueue,
+            pendingApprovalsCount: windowPendingApprovals.count,
+            feedbackMessage: $feedbackMessage,
+            errorMessage: $errorMessage,
+            onSubmitted: {
+                await refreshWindowContext()
             }
-        }
+        )
     }
 
     private func windowFileActivityCard(_ ws: CloudWorkspaceRecord) -> some View {
@@ -566,6 +473,27 @@ struct WorkspaceWindowControlView: View {
                                     .foregroundStyle(AppTheme.textSecondary)
                                     .lineLimit(4)
                             }
+                            if !task.messages.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Session Conversation")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                    ForEach(task.messages.suffix(4)) { msg in
+                                        HStack(alignment: .top, spacing: 6) {
+                                            Text(msg.sender == .user ? "You:" : "\(msg.authorLabel):")
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundStyle(msg.sender == .user ? AppTheme.sakuraPink : AppTheme.champagneGold)
+                                            Text(msg.text)
+                                                .font(.caption2)
+                                                .foregroundStyle(AppTheme.textPrimary)
+                                                .lineLimit(3)
+                                        }
+                                    }
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(AppTheme.cardBackground.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
                             if !task.logs.isEmpty {
                                 VStack(alignment: .leading, spacing: 3) {
                                     ForEach(task.logs.suffix(5)) { entry in
@@ -613,7 +541,168 @@ struct WorkspaceWindowControlView: View {
         }
     }
 
-    private func submitWindowPrompt(_ ws: CloudWorkspaceRecord) async {
+    private func statusBanner(_ text: String, isError: Bool) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(isError ? AppTheme.mutedVermilion : AppTheme.sakuraSuccess)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background((isError ? AppTheme.dangerSoft : AppTheme.successSoft), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+private struct WindowPromptComposerCard: View {
+    @Bindable var environment: AppEnvironment
+    let workspace: CloudWorkspaceRecord
+    let windowTasks: [AgentTask]
+    let selectedSessionTask: AgentTask?
+    @Binding var selectedSessionTaskID: UUID?
+    @Binding var startNewSessionMode: Bool
+    let scopedPromptQueue: [PromptQueueItem]
+    let pendingApprovalsCount: Int
+    @Binding var feedbackMessage: String?
+    @Binding var errorMessage: String?
+    let onSubmitted: () async -> Void
+
+    @State private var promptDraft: String = ""
+    @State private var speechService = SpeechPromptService()
+    @State private var isSubmitting = false
+
+    var body: some View {
+        SectionCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Window-Scoped Prompt")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Menu {
+                        Button("New ACP Session") {
+                            startNewSessionMode = true
+                            selectedSessionTaskID = nil
+                        }
+                        if !windowTasks.isEmpty {
+                            Section("Existing Sessions in \(workspace.displayName)") {
+                                ForEach(windowTasks) { task in
+                                    Button("#\(task.displayNumber) · \(task.antigravitySessionID.map { String($0.prefix(8)) } ?? "ACP") — \(task.title)") {
+                                        startNewSessionMode = false
+                                        selectedSessionTaskID = task.id
+                                        Task { _ = try? await environment.taskService.fetchTask(id: task.id) }
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(selectedSessionTask.map { "Session #\($0.displayNumber)" } ?? "New Session")
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                        }
+                        .foregroundStyle(AppTheme.mutedVermilion)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(AppTheme.softBlush, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text("Routed strictly to \(workspace.displayName) (\(workspace.shortWindowID))\(selectedSessionTask?.antigravitySessionID.map { " · ACP \(String($0.prefix(8)))" } ?? "")")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(AppTheme.textMuted)
+
+                Text("Executes via Antigravity ACP on this workspace folder — messages and replies stream below (not typed into the desktop IDE sidebar).")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textSecondary)
+
+                if let selectedSessionTask,
+                   selectedSessionTask.status == .waitingPermission || pendingApprovalsCount > 0 {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.mutedGold)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Session #\(selectedSessionTask.displayNumber) is paused awaiting approval above. Approve or reject it to run queued prompts, or start a New ACP Session.")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.champagneGold)
+                            Button("Switch to New ACP Session") {
+                                startNewSessionMode = true
+                                selectedSessionTaskID = nil
+                            }
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(AppTheme.sakuraPink)
+                        }
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.mutedGold.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                TextField("Send instruction strictly to \(workspace.displayName)…", text: $promptDraft, axis: .vertical)
+                    .lineLimit(3...6)
+                    .font(.subheadline)
+                    .padding(11)
+                    .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            await speechService.toggleRecording { txt in
+                                promptDraft = txt
+                            }
+                        }
+                    } label: {
+                        Label(speechService.isRecording ? "Stop" : "Voice", systemImage: speechService.isRecording ? "stop.circle.fill" : "mic.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(speechService.isRecording ? AppTheme.mutedVermilion : AppTheme.textPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(AppTheme.subtleSurface, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    InkPillButton(
+                        title: isSubmitting ? "Routing…" : (selectedSessionTask != nil ? "Send to Selected Session" : "Start Session in Window"),
+                        trailingSymbol: "arrow.up.circle.fill",
+                        isDisabled: promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting
+                    ) {
+                        Task { await submitWindowPrompt() }
+                    }
+                }
+
+                if !scopedPromptQueue.isEmpty {
+                    Divider()
+                    Text("Session Prompt Queue (\(scopedPromptQueue.count))")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                    ForEach(scopedPromptQueue.prefix(5)) { item in
+                        HStack {
+                            Text("#\(item.position)")
+                                .font(.caption2.monospaced().weight(.bold))
+                                .foregroundStyle(AppTheme.textMuted)
+                            Text(item.promptText)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .lineLimit(2)
+                            Spacer()
+                            Text(item.status.displayLabel)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.fujiBlue)
+                            if item.status == .queued {
+                                Button("Cancel") {
+                                    Task { try? await environment.remoteControlStore.cancelQueuedPrompt(id: item.id) }
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.mutedVermilion)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func submitWindowPrompt() async {
         let trimmed = promptDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         speechService.stopRecording()
@@ -627,24 +716,28 @@ struct WorkspaceWindowControlView: View {
                 try await environment.remoteControlStore.enqueuePrompt(
                     taskID: existingSession.id,
                     text: trimmed,
-                    localWorkspaceID: ws.id,
-                    windowID: ws.shortWindowID,
+                    localWorkspaceID: workspace.id,
+                    windowID: workspace.shortWindowID,
                     acpSessionID: existingSession.antigravitySessionID
                 )
                 promptDraft = ""
-                feedbackMessage = "Prompt routed to \(ws.displayName) (\(ws.shortWindowID)) · Session #\(existingSession.displayNumber)."
+                if existingSession.status == .waitingPermission {
+                    feedbackMessage = "Queued on Session #\(existingSession.displayNumber). It will execute once you Approve or Reject the pending request above."
+                } else {
+                    feedbackMessage = "Prompt routed to \(workspace.displayName) (\(workspace.shortWindowID)) · Session #\(existingSession.displayNumber)."
+                }
             } else {
-                let linkedRepo = ws.repositoryID.flatMap { rid in
+                let linkedRepo = workspace.repositoryID.flatMap { rid in
                     environment.repositories.first(where: { $0.id == rid })
                 }
                 let created = try await environment.taskService.submitNewTask(
                     NewTaskSubmission(
                         repository: linkedRepo,
-                        localWorkspace: ws,
+                        localWorkspace: workspace,
                         providerKind: .antigravitySDK,
                         selectedModel: "agy-pro-default",
                         prompt: trimmed,
-                        baseBranch: ws.currentBranch,
+                        baseBranch: workspace.currentBranch,
                         autoFallbackEnabled: false,
                         workspaceProfileID: environment.workspaceStore.activeProfile?.id,
                         antigravityAccountID: environment.workspaceStore.activeAntigravityAccount?.id,
@@ -655,21 +748,12 @@ struct WorkspaceWindowControlView: View {
                 promptDraft = ""
                 startNewSessionMode = false
                 selectedSessionTaskID = created.id
-                feedbackMessage = "Started Session #\(created.displayNumber) strictly in \(ws.displayName) (\(ws.shortWindowID))."
+                feedbackMessage = "Started Session #\(created.displayNumber) strictly in \(workspace.displayName) (\(workspace.shortWindowID))."
             }
-            await refreshWindowContext()
+            await onSubmitted()
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    private func statusBanner(_ text: String, isError: Bool) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(isError ? AppTheme.mutedVermilion : AppTheme.sakuraSuccess)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background((isError ? AppTheme.dangerSoft : AppTheme.successSoft), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

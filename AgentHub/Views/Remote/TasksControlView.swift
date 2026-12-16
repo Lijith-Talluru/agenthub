@@ -255,7 +255,7 @@ struct TasksControlView: View {
                 }
 
                 if task.status.isActiveExecution {
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    TimelineView(.periodic(from: .now, by: 5)) { ctx in
                         let elapsed = max(0, Int(ctx.date.timeIntervalSince(task.createdAt)))
                         HStack(spacing: 8) {
                             Text("Started \(task.createdAt.formatted(date: .omitted, time: .shortened))")
